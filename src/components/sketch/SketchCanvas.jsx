@@ -4,9 +4,10 @@ import FeatureGlyph from './FeatureGlyph'
 import SketchLegend from './SketchLegend'
 import SketchPatterns, { FLAG_NUMBER_COLOR, NON_ASSESSABLE_INK, fillUrl } from './SketchPatterns'
 import { boundsOf, centreOf, flagOutline, svgPoints } from '../../lib/flagGeometry'
-import { flagFill, labelSize, labelledAreas, thicknessRuns } from '../../lib/flagGroups'
+import { crossedOut, flagFill, labelSize, labelledAreas, thicknessRuns } from '../../lib/flagGroups'
 import { thicknessColor } from '../../lib/flags'
 import { captionPlacement } from '../../lib/matchLines'
+import { dwuLabel, isDwu } from '../../lib/dwu'
 import { toNativeCoords } from '../../lib/pageGeometry'
 import { areaReasonLabel, segmentTypeLabel } from '../../data/flagEnums'
 
@@ -48,12 +49,15 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  * rotation. Drawn as the DOT Construction Report draws it, bottom to top:
  * - segments (curb runs), each a polyline stroked by its type (SEGMENT_STYLES);
  * - flags: each its outline (lib/flagGeometry.js) stroked in its thickness's colour and filled by lib/flagGroups.js
- *   `flagFill` (light-blue stipple, white, tan hatch; SketchPatterns), with a cross when it isn't assessable; the
+ *   `flagFill` (light-blue stipple, white, tan hatch, light grey for an existing flag; SketchPatterns), with a cross
+ *   when it isn't assessable (`crossedOut`: not on a corner quadrant or an existing flag, pilot sweep #3); the
  *   selected one heavier and dashed;
  * - non-assessable areas, in yellow stripes, labelled A1, A2, ... at render time (`labelledAreas`);
- * - features, by their key symbols (FeatureGlyph);
+ * - features, by their key symbols (FeatureGlyph); a detectable warning unit (pilot sweep #3 D') takes clicks
+ *   (onSelectFeature) when nothing is being drawn or placed, the selected one (selectedFeatureId) with an amber halo;
  * - each flag's number in an orange circle at its top-left and its defect codes in its middle;
- * - "4\" Conc." / "7\" Conc." on each run of consecutive same-thickness flags that touch (`thicknessRuns`);
+ * - "4\" Conc." / "7\" Conc." on each run of consecutive same-thickness flags that touch, and "Existing" or
+ *   "Corner Qd" in the middle of such a flag (`thicknessRuns`);
  * - on a flag an approved IDR claimed (R1f), an "IDR #042" badge at its top-right, which opens that IDR (onOpenIdr).
  * Only the flags and the badges take clicks; the rest is drawing. A legend (SketchLegend) sits in the page's lower-left corner.
  * - A click on empty page: places the armed shape there (onPlace), else a calibration point while calibrating
@@ -80,7 +84,7 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  * Props: matchLines ([{line, caption, partner}], this page's), highlightedLineId, onMatchLineClick; page, flags, areas,
  * features and segments (this page's), selectedId, selectedIds, bundles ([{id, number,
  * flagIds}]), selectedBundleId, selectedSegmentId, drawingCurb, curbPoints, onCurbPoint, onCurbFinish,
- * onToggleSelect(id), onSelectBundle(id), onSelectSegment(id), activeShape, calibrating,
+ * onToggleSelect(id), onSelectBundle(id), onSelectSegment(id), selectedFeatureId, onSelectFeature(id), activeShape, calibrating,
  * calibratePoints ([{x, y}]), writer, strip (the saved strip's points, or null), stripShown, drawingStrip,
  * stripPoints ([{x, y}]), tintedIds (flag ids), onStripPoint({x, y}), onStripFinish(),
  * onPlace({x, y}), onSelect(id or null), onMove(id, {x, y}), onCalibratePoint({x, y}), onOpenIdr(flag), onImageError, showCorners
@@ -91,7 +95,7 @@ export default function SketchCanvas({
   strip = null, stripShown = true, drawingStrip = false, stripPoints = [], tintedIds = [], onStripPoint, onStripFinish,
   onPlace, onSelect, onMove, onCalibratePoint, onOpenIdr, onImageError, showCorners = false,
   selectedIds = null, bundles = [], selectedBundleId = null, selectedSegmentId = null, drawingCurb = false, curbPoints = [],
-  onCurbPoint, onCurbFinish, onToggleSelect, onSelectBundle, onSelectSegment,
+  onCurbPoint, onCurbFinish, onToggleSelect, onSelectBundle, onSelectSegment, selectedFeatureId = null, onSelectFeature,
   matchLines = [], highlightedLineId = null, onMatchLineClick,
 }) {
   const boxRef = useRef(null)
@@ -282,7 +286,7 @@ export default function SketchCanvas({
                   className="pointer-events-none"
                 />
               )}
-              {flag.surveyed_is_assessable === false && (
+              {crossedOut(flag) && (
                 <path
                   data-testid="non-assessable-cross"
                   d={`M${centre.x - arm} ${centre.y - arm} L${centre.x + arm} ${centre.y + arm} M${centre.x + arm} ${centre.y - arm} L${centre.x - arm} ${centre.y + arm}`}
@@ -332,9 +336,37 @@ export default function SketchCanvas({
         </g>
 
         <g data-testid="features">
-          {features.map(feature => (
-            <FeatureGlyph key={feature.feature_id} feature={feature} scale={scale} size={text * 1.4} />
-          ))}
+          {features.map(feature => {
+            const glyph = <FeatureGlyph key={feature.feature_id} feature={feature} scale={scale} size={text * 1.4} />
+            const outline = feature.shape && scale ? flagOutline(feature, scale) : []
+            // A DWU is picked by its outline, unless something is being drawn or placed
+            if (!onSelectFeature || !isDwu(feature) || outline.length === 0) return glyph
+            const picked = feature.feature_id === selectedFeatureId
+            const busy = drawingLine || calibrating || activeShape
+            return (
+              <g
+                key={feature.feature_id}
+                role="button"
+                aria-label={`Detectable warning unit: ${dwuLabel(feature)}`}
+                aria-pressed={picked}
+                data-feature-id={feature.feature_id}
+                className={busy ? 'pointer-events-none' : 'cursor-pointer'}
+                onPointerDown={(e) => {
+                  if (busy) return
+                  e.stopPropagation()
+                  onSelectFeature(feature.feature_id)
+                }}
+              >
+                {picked && (
+                  <polygon points={svgPoints(outline)} fill="none" stroke={SEGMENT_SELECTED_INK} strokeOpacity="0.6"
+                    strokeWidth="6" vectorEffect="non-scaling-stroke" />
+                )}
+                {glyph}
+                <polygon points={svgPoints(outline)} fill="transparent" stroke="transparent" strokeWidth="8"
+                  vectorEffect="non-scaling-stroke" />
+              </g>
+            )
+          })}
         </g>
 
         <g data-testid="flag-marks" className="pointer-events-none select-none">

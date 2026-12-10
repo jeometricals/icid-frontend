@@ -4,18 +4,29 @@ import { abut } from './bundleGeometry'
 import { boundsOf, flagOutline } from './flagGeometry'
 
 /**
- * A flag's fill on the sketch: 'hatch' (tan) for a flag that isn't assessable, 'white' for a new 7" flag, and
+ * A flag's fill on the sketch: 'existing' (light grey) for an existing flag, 'white' for a corner quadrant (no
+ * thickness hatch: pilot sweep #3), 'hatch' (tan) for a flag that isn't assessable, 'white' for a new 7" flag, and
  * 'stipple' (light blue) for a new 4" one, a 7" assessed as 4" included.
  */
 export function flagFill(flag) {
+  if (flag.is_existing) return 'existing'
+  if (flag.shape === 'corner_quadrant') return 'white'
   if (flag.surveyed_is_assessable === false) return 'hatch'
   return flag.surveyed_thickness === '7in' ? 'white' : 'stipple'
 }
 
+/** Whether the sketch crosses a flag out: one surveyed non-assessable, but not a corner quadrant or an existing flag. */
+export const crossedOut = (flag) => flag.surveyed_is_assessable === false && !flag.is_existing
+  && flag.shape !== 'corner_quadrant'
+
 // The slab a thickness is poured at, for the group labels: a 7" assessed as 4" is still a 7" slab
 const SLAB = { '4in': '4', '7in': '7', '7in_as_4in': '7' }
+// Flags labelled by what they are, each on its own at its middle (pilot sweep #3)
+const OWN_LABELS = { existing: 'Existing', corner_quadrant: 'Corner Qd' }
 
-export const groupLabel = (slab) => `${slab}" Conc.`
+const ownKind = (flag) => (flag.is_existing ? 'existing' : flag.shape === 'corner_quadrant' ? 'corner_quadrant' : null)
+
+export const groupLabel = (slab) => OWN_LABELS[slab] ?? `${slab}" Conc.`
 
 /**
  * The runs of a page's flags that share a slab thickness, in display order: consecutive flags of the same slab that
@@ -23,31 +34,33 @@ export const groupLabel = (slab) => `${slab}" Conc.`
  * it: lib/bundleGeometry.js's abut, as the Construction Report's slabs do), and a flag of another thickness, one that
  * can't be drawn, or one drawn apart from the run ends it. Each run is {slab, label, flagIds, x, y}: (x, y) is the
  * middle of the run's bounding box, in page pixels, or for a run of one flag just under it, so the label stays off the
- * flag's own number and defect codes. Returns [] without a scale.
+ * flag's own number and defect codes. An existing flag ("Existing") and a corner quadrant ("Corner Qd") are each a
+ * run of their own, labelled at its middle (pilot sweep #3), and end the run before. Returns [] without a scale.
  */
 export function thicknessRuns(flags, scale) {
   const runs = []
   let current = null
   const ordered = [...flags].sort((a, b) => a.display_order - b.display_order)
   for (const flag of ordered) {
-    const slab = SLAB[flag.surveyed_thickness]
+    const own = ownKind(flag)
+    const slab = own ?? SLAB[flag.surveyed_thickness]
     const outline = flagOutline(flag, scale)
     if (!slab || outline.length === 0) {
       current = null
       continue
     }
     const feet = outline.map(({ x, y }) => ({ x: x / scale, y: y / scale }))
-    if (!current || current.slab !== slab || !current.outlines.some(other => abut(feet, other))) {
-      current = { slab, flagIds: [], points: [], outlines: [] }
+    if (own || !current || current.own || current.slab !== slab || !current.outlines.some(other => abut(feet, other))) {
+      current = { slab, own: Boolean(own), flagIds: [], points: [], outlines: [] }
       runs.push(current)
     }
     current.flagIds.push(flag.id)
     current.points.push(...outline)
     current.outlines.push(feet)
   }
-  return runs.map(({ slab, flagIds, points }) => {
+  return runs.map(({ slab, own, flagIds, points }) => {
     const box = boundsOf(points)
-    const single = flagIds.length === 1
+    const single = flagIds.length === 1 && !own
     return {
       slab,
       label: groupLabel(slab),

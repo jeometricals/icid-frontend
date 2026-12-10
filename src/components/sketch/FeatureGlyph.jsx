@@ -1,5 +1,6 @@
 import { flagOutline, svgPoints } from '../../lib/flagGeometry'
 import { featureTypeLabel } from '../../data/flagEnums'
+import { dwuLabel, isDwu } from '../../lib/dwu'
 
 // The letters a feature type is marked with on the DOT key; the types not listed are drawn as a symbol
 export const FEATURE_LETTERS = {
@@ -24,6 +25,8 @@ const OUTLINE_STYLES = {
   sits_on_top: { stroke: INK, dash: undefined, fill: 'none', fillOpacity: 0 },
   marker_only: { stroke: '#9ca3af', dash: '2 2', fill: 'none', fillOpacity: 0 },
 }
+// A detectable warning unit's outline (pilot sweep #3 D'): solid purple, lightly filled, whatever its area impact
+const DWU_STYLE = { stroke: DWU_PURPLE, dash: undefined, fill: DWU_PURPLE, fillOpacity: 0.12 }
 
 /** A feature type's symbol, centred on (x, y), about `size` page pixels across. */
 export function GlyphMark({ type, x, y, size }) {
@@ -80,16 +83,21 @@ export function GlyphMark({ type, x, y, size }) {
  * One feature on the sketch, in native page pixels: a sized feature's outline (its shape at the page's scale; dashed
  * and whitened where its area comes off a flag, solid where it sits on top), then its symbol from the DOT key at its
  * place (letters such as U, MB, TEL, CD or T, a filled dot for a hydrant, a ringed dot for a pole, a barred square
- * for a grate, purple dots for a detectable warning unit) and its label beside it. Drawing only: it takes no clicks.
+ * for a grate, purple dots for a detectable warning unit) and its label beside it. A detectable warning unit's outline
+ * is solid purple, and without a label of its own it is labelled with its size ("DWU 2'×4'"). Drawing only: it takes
+ * no clicks.
  * Props: feature, scale (px/ft, or null: the symbol is drawn without the outline), size (the symbol's size).
  */
 export default function FeatureGlyph({ feature, scale, size }) {
   const outline = feature.shape ? flagOutline(feature, scale) : []
-  const style = OUTLINE_STYLES[feature.area_impact] ?? OUTLINE_STYLES.marker_only
+  const dwu = isDwu(feature) && outline.length > 0
+  const style = dwu ? DWU_STYLE : (OUTLINE_STYLES[feature.area_impact] ?? OUTLINE_STYLES.marker_only)
   const name = featureTypeLabel(feature.feature_type)
+  // A DWU without a label of its own is labelled with its size, as the Construction Report labels it
+  const label = feature.label ?? (dwu ? dwuLabel(feature) : null)
   return (
     <g data-testid="feature" data-feature-type={feature.feature_type} className="pointer-events-none">
-      <title>{feature.label ? `${name} ${feature.label}` : name}</title>
+      <title>{label ? `${name} ${label}` : name}</title>
       {outline.length > 0 && (
         <polygon
           points={svgPoints(outline)}
@@ -102,7 +110,7 @@ export default function FeatureGlyph({ feature, scale, size }) {
         />
       )}
       <GlyphMark type={feature.feature_type} x={feature.sketch_x} y={feature.sketch_y} size={size} />
-      {feature.label && (
+      {label && (
         <text
           x={feature.sketch_x + size * 0.6}
           y={feature.sketch_y - size * 0.4}
@@ -112,7 +120,7 @@ export default function FeatureGlyph({ feature, scale, size }) {
           strokeWidth={size / 12}
           paintOrder="stroke"
         >
-          {feature.label}
+          {label}
         </text>
       )}
     </g>

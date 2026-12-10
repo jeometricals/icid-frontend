@@ -2,18 +2,20 @@ import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useProjectRoles } from '../contexts/ProjectRolesContext'
-import { getContractItems, getIdr, getIdrFlags, getIdrSegments, listReportSites } from '../services/api'
+import { getContractItems, getIdr, getIdrFeatures, getIdrFlags, getIdrSegments, listReportSites } from '../services/api'
 import { claimedElsewhereNote, readIdrContext, siteGeometryRows } from '../lib/idrSiteContext'
 import { canChangeIdrFlags } from '../lib/idrFlags'
 import SitePayItemsEditor from './reports/SitePayItemsEditor'
 
-// The site's auto rows and billed-elsewhere note from the settled attributed-flags and -segments reads, or their error
-function geometryState([flags, segments], propertyId) {
-  const failed = [flags, segments].find(result => result.status === 'rejected')
+// The site's auto rows and billed-elsewhere note from the settled attributed-flags, -segments and -features (DWU) reads,
+// or their error
+function geometryState([flags, segments, features], propertyId) {
+  const failed = [flags, segments, features].find(result => result.status === 'rejected')
   if (failed) return { geometry: null, elsewhere: null, geometryError: failed.reason?.message ?? null }
+  const dwus = features.value?.features ?? []
   return {
-    geometry: siteGeometryRows(flags.value.flags, segments.value.segments, propertyId),
-    elsewhere: claimedElsewhereNote(flags.value.flags, segments.value.segments, propertyId),
+    geometry: siteGeometryRows(flags.value.flags, segments.value.segments, propertyId, dwus),
+    elsewhere: claimedElsewhereNote(flags.value.flags, segments.value.segments, propertyId, dwus),
     geometryError: null,
   }
 }
@@ -22,7 +24,7 @@ function geometryState([flags, segments], propertyId) {
  * A site's pay items for the IDR it was opened from (Slice W3; one table since Slice X), on its PIR workspace (sidewalk)
  * or its site page (ped ramp), titled "Pay items for this site" under "This IDR: IDR-005". Shown only with
  * `?idrId=&reportId=` (lib/idrSiteContext.js); without them it renders nothing. One table (SitePayItemsEditor): the auto
- * rows, what the site's flags and curb segments come to for that IDR per pay item (attributed, or claimed once
+ * rows, what the site's flags, curb segments and DWUs come to for that IDR per pay item (attributed, or claimed once
  * approved), which an editor may override (Slice X.1; Auto Calculate re-reads them here); then the pay items entered
  * by hand on the site, which the IDR's inspector edits on a draft, the stage's reviewer in review and an admin either
  * way (canChangeIdrFlags, the backend's rule); nobody once it is approved. Above it, what another IDR already billed
@@ -42,7 +44,7 @@ export default function SitePayItemsPanel({ projectId, propertyId, onChanged }) 
     setState({ status: 'loading', error: null })
     Promise.all([
       getIdr(idrId), listReportSites(idrId, reportId), getContractItems(projectId),
-      Promise.allSettled([getIdrFlags(idrId), getIdrSegments(idrId)]),
+      Promise.allSettled([getIdrFlags(idrId), getIdrSegments(idrId), getIdrFeatures(idrId)]),
     ])
       .then(([idr, sites, contractItems, geometry]) => {
         if (ignore) return
@@ -56,9 +58,9 @@ export default function SitePayItemsPanel({ projectId, propertyId, onChanged }) 
     return () => { ignore = true }
   }, [idrId, reportId, projectId, propertyId])
 
-  // Auto Calculate's re-read: the IDR's flags and curb segments as they are now
+  // Auto Calculate's re-read: the IDR's flags, curb segments and DWUs as they are now
   const reloadGeometry = async () => {
-    const geometry = await Promise.allSettled([getIdrFlags(idrId), getIdrSegments(idrId)])
+    const geometry = await Promise.allSettled([getIdrFlags(idrId), getIdrSegments(idrId), getIdrFeatures(idrId)])
     setState(s => ({ ...s, ...geometryState(geometry, propertyId) }))
   }
 

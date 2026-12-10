@@ -12,7 +12,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { downloadTaskOrderProgress, getTaskOrderProgress } from '../services/api'
 import { formatPercent } from '../lib/payItemFormat'
 import DownloadFileButton from './DownloadFileButton'
-import FlagProgressTable, { flagCount } from './FlagProgressTable'
+import FlagProgressTable from './FlagProgressTable'
 import UnmappedFlagsNote from './UnmappedFlagsNote'
 
 // Under "By site": why the rounded site rows can miss the rounded total by a little (2.03 + 0.97 against 3.01)
@@ -28,7 +28,8 @@ export function taskOrderHeadline(data) {
 // A site's row, folded: its address and how far it has got, open: its own table
 function SiteProgressRow({ site }) {
   const [open, setOpen] = useState(false)
-  const flags = site.pay_items.reduce((sum, item) => sum + item.live_total.flag_count, 0)
+  // Anything live in a pay item (the rollup carries quantities only since pilot sweep #3)
+  const live = site.pay_items.some(item => item.live_total.quantity > 0)
   const Chevron = open ? ChevronDown : ChevronRight
   return (
     <li className="bg-white rounded-lg shadow-sm">
@@ -43,7 +44,7 @@ function SiteProgressRow({ site }) {
           {site.display_address}
         </span>
         <span className="text-sm text-gray-600 tabular-nums">
-          {flags ? `${formatPercent(site.overall.approved_pct)} approved · ${flagCount(flags)}` : 'No flags yet'}
+          {live ? `${formatPercent(site.overall.approved_pct)} approved` : 'No flags yet'}
           {site.unmapped_flag_count > 0 && ` · ${site.unmapped_flag_count} unmapped`}
         </span>
       </button>

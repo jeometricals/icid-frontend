@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { flagFill, labelSize, labelledAreas, thicknessRuns } from '../flagGroups'
+import { crossedOut, flagFill, labelSize, labelledAreas, thicknessRuns } from '../flagGroups'
 
 // 5 × 5 ft squares at 10 px/ft, side by side along a row
 const flag = (id, order, thickness, extra = {}) => ({
@@ -14,6 +14,33 @@ describe('flagFill', () => {
     expect(flagFill(flag('c', 1, '7in'))).toBe('white')
     expect(flagFill(flag('d', 1, '7in', { surveyed_is_assessable: false }))).toBe('hatch')
     expect(flagFill(flag('e', 1, '4in', { surveyed_is_assessable: false }))).toBe('hatch')
+  })
+})
+
+describe('existing flags and corner quadrants (pilot sweep #3)', () => {
+  const existing = (id, order) => flag(id, order, '4in', { is_existing: true, surveyed_is_assessable: false })
+  const quadrant = (id, order) => flag(id, order, '4in', { shape: 'corner_quadrant', surveyed_is_assessable: false,
+    dimensions: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 } })
+
+  it('fills an existing flag grey and a corner quadrant plain, crossing out neither', () => {
+    expect(flagFill(existing('e', 1))).toBe('existing')
+    expect(flagFill(quadrant('q', 1))).toBe('white')
+    expect(crossedOut(existing('e', 1))).toBe(false)
+    expect(crossedOut(quadrant('q', 1))).toBe(false)
+    expect(crossedOut(flag('n', 1, '4in', { surveyed_is_assessable: false }))).toBe(true)
+    expect(crossedOut(flag('a', 1, '4in'))).toBe(false)
+  })
+
+  it('labels each on its own, at its middle, breaking the run it sits in', () => {
+    const runs = thicknessRuns([flag('f1', 1, '4in'), existing('f2', 2), flag('f3', 3, '4in'), quadrant('f4', 4)], 10)
+    expect(runs.map(run => [run.label, run.flagIds])).toEqual([
+      ['4" Conc.', ['f1']], ['Existing', ['f2']], ['4" Conc.', ['f3']], ['Corner Qd', ['f4']],
+    ])
+    expect(runs[1].y).toBe(100) // its middle, not under it
+  })
+
+  it('never joins two existing flags into one run', () => {
+    expect(thicknessRuns([existing('a', 1), existing('b', 2)], 10).map(run => run.flagIds)).toEqual([['a'], ['b']])
   })
 })
 

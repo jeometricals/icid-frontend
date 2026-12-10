@@ -5,7 +5,7 @@ import { siteGeometryRows } from './idrSiteContext'
 
 /**
  * A report's imported sites' pay items (Slice X), for its Imported sites card and its Pay Items card: the IDR's pay
- * items by source (usePayItemSources) and its attributed flags and curb segments (useIdrGeometry), read together.
+ * items by source (usePayItemSources) and its attributed flags, curb segments and DWUs (useIdrGeometry), read together.
  * Takes the IDR's and the report's ids and the report's sites (useReportSites' rows).
  * Returns {sources, geometry, sitePayItems, siteRows, reload()}:
  * - sitePayItems: site id → its rows, [{amount, unit}]: what its flags, then its curb segments, come to for this IDR (as
@@ -39,7 +39,7 @@ export default function useReportSitePayItems(idrId, reportId, sites) {
 
   // Each site's rows: its auto rows, then the lines entered on it; an override line replaces its auto row's amount
   const bySite = new Map(sites.map(site => {
-    const auto = siteGeometryRows(geometry.flags, geometry.segments, site.property_id)
+    const auto = siteGeometryRows(geometry.flags, geometry.segments, site.property_id, geometry.features)
     const rows = [...auto.filter(row => row.flags), ...auto.filter(row => !row.flags)].map(row => ({ ...row, auto: true }))
     return [site.id, rows]
   }))

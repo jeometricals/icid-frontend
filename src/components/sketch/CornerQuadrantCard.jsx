@@ -41,7 +41,8 @@ export function CornerQuadrantDiagram() {
  * (feet to two places; above 0, or 0 or more for A and B), and the working underneath, worked out again PREVIEW_DELAY_MS
  * after the last keystroke: H/C, its coefficient, the arc segment, the triangle and the correction (each cut to the cent,
  * as the OE sheet prints them) and the outer area (the exact sum, halves up). "Save measurement" stays off until all six
- * are right and the area comes to more than 0.
+ * are right and the area comes to more than 0. Under the working, "Non-assessable (automatic)": a corner quadrant's
+ * classification is the backend's, so the panel offers it no thickness or assessable controls (pilot sweep #3).
  * Props: typed ({H, C, R1, R2, A, B} as text), onChange(typed), onSave(dimensions), disabled, saving.
  */
 export default function CornerQuadrantCard({ typed, onChange, onSave, disabled = false, saving = false }) {
@@ -113,6 +114,7 @@ export default function CornerQuadrantCard({ typed, onChange, onSave, disabled =
           <dt className="col-span-3 text-gray-500">Enter all six to work out the area.</dt>
         )}
       </dl>
+      <p className="text-xs text-gray-600" data-testid="corner-quadrant-automatic">Non-assessable (automatic)</p>
 
       {!disabled && (
         <button type="button" className="btn-primary text-sm" disabled={!canSave} onClick={() => onSave(now.dimensions)}>

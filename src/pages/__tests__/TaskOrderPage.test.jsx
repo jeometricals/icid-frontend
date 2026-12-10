@@ -384,7 +384,8 @@ describe('TaskOrderPage — Progress', () => {
     await renderLoaded()
     const row = await within(progressSection()).findByRole('button', { name: /138-22 227 Street/ })
     expect(row).toHaveAttribute('aria-expanded', 'false')
-    expect(row).toHaveTextContent('100.0% approved · 10 flags')
+    expect(row).toHaveTextContent('100.0% approved')
+    expect(row).not.toHaveTextContent('flags')
     expect(screen.queryByRole('table', { name: 'Flag progress for 138-22 227 Street' })).not.toBeInTheDocument()
 
     await userEvent.click(row)
