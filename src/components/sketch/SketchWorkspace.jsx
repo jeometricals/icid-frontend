@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Combine, RotateCw, Ruler, Sparkles } from 'lucide-react'
 import {
-  createFeature, createFlagOnPage, createSegment, deleteFlag, getContractItems, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
+  createFeature, createFlagOnPage, createSegment, deleteFlag, updateFeature, getContractItems, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
   listPirFeatures, listPirMatchLines, listPirSegments, putSidewalkStrip, updateFlag,
 } from '../../services/api'
 import { newFlagValues } from '../../lib/flags'
@@ -112,7 +112,8 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * opens SegmentPanel.
  * Detectable warning units (pilot sweep #3 D'): a writer arms "DWU" in the toolbar and clicks a scaled page to place a
  * 2' x 4' unit there (createFeature; the backend gives it 4.13 DE), then it is selected; clicking one opens DwuPanel
- * (width, depth, rotation, pay item, area).
+ * (width, depth, rotation, pay item, area). A writer drags a DWU to move it and its round handle to turn it, each saved
+ * on release (updateFeature; a refusal puts it back).
  * Scrolling (Slice Y4b): the page in view (the one across a line a third of the way down the window) is reported to
  * onPageVisible, for the URL's ?page= (not while a scroll this makes is under way). On mount it scrolls to initialFlagId's page, else to
  * initialPageNumber. [ and ] scroll to the page before or after the one in view, 1-9 to that page (not while typing or
@@ -373,6 +374,21 @@ export default function SketchWorkspace({
       setActionError(`Couldn't save the curb: ${err.message}`)
     } finally {
       setCurbBusy(false)
+    }
+  }
+
+  // A DWU dragged or turned on the canvas: shown at once, saved, put back when refused
+  const changeFeature = async (id, changes) => {
+    const before = features.find(feature => feature.feature_id === id)
+    if (!before) return
+    const replace = (next) => setFeatures(current => current.map(f => (f.feature_id === id ? next : f)))
+    setActionError(null)
+    replace({ ...before, ...changes })
+    try {
+      replace(await updateFeature(id, changes))
+    } catch (err) {
+      replace(before)
+      setActionError(`Couldn't ${'rotation' in changes ? 'turn' : 'move'} the DWU: ${err.message}`)
     }
   }
 
@@ -664,6 +680,7 @@ export default function SketchWorkspace({
                   onSelectSegment={openSegment}
                   selectedFeatureId={pickedDwu?.feature_id ?? null}
                   onSelectFeature={openFeature}
+                  onChangeFeature={writer ? changeFeature : undefined}
                   activeShape={canDraw && scaled ? activeShape : null}
                   calibrating={calibratingHere}
                   calibratePoints={calibratingHere ? calibratePoints : []}
@@ -711,7 +728,7 @@ export default function SketchWorkspace({
             />
           ) : pickedDwu ? (
             <DwuPanel
-              key={pickedDwu.feature_id}
+              key={`${pickedDwu.feature_id}:${pickedDwu.rotation}:${pickedDwu.updated_at}`}
               feature={pickedDwu}
               sfItems={sfItems}
               writer={writer}

@@ -956,7 +956,11 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     page to place a 2' x 4' rectangle (`detectable_warning`, `marker_only`, no flag) there; the backend gives it 4.13 DE.
     It is drawn in purple, labelled "DWU 2'×4'", and clicking it opens `DwuPanel`: width and depth (feet, 2 decimal
     places, above 0), rotation, pay item (the project's SF items), the area (width x depth, billed to the contractor,
-    never assessed), Save and Delete. It bills like a flag: claimed at the IDR's approval (see IDR flags).
+    never assessed), Save and Delete. A writer drags a DWU to move it (its outline follows the pointer) and drags the
+    round handle above the selected one's top edge to turn it about its centre (`dwuHandle`, `bearingOf`); each saves on
+    release (`updateFeature`; a refusal puts it back), Esc while dragging puts it back, and the panel's rotation input
+    stays for precise values. Only DWUs drag or turn: other features and flags are unchanged. It bills like a flag:
+    claimed at the IDR's approval (see IDR flags).
   - **The sidewalk strip** (Slice Y1.5; `StripControl` in the toolbar, `lib/stripGeometry.js`, `services/sidewalkStrip.js`):
     the sidewalk in front of the lot, a closed polygon on the page, its first edge the property line. `PirPage` passes
     `stripWriter` (a writer who is an OE or RE on the project, from `useProjectRoles`, or an admin); on a scaled page

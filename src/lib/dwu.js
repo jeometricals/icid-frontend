@@ -39,3 +39,25 @@ export function dwuLabel(feature) {
   if (feature?.shape !== 'rectangle' || dims?.L == null || dims?.W == null) return 'DWU'
   return `DWU ${Number(dims.L)}'×${Number(dims.W)}'`
 }
+
+/**
+ * Where a DWU's rotation handle sits (page pixels): above the middle of its top edge, `offset` page pixels out,
+ * turned with it about its centre (rotation clockwise, y down, as lib/flagGeometry.js turns it). Takes the DWU (its
+ * place, rotation and {L, W}), the page's px/ft and the offset. Returns {x, y, edge: {x, y} (the top edge's middle)}.
+ */
+export function dwuHandle(feature, scale, offset) {
+  const half = (Number(feature.dimensions?.W ?? 0) * scale) / 2
+  const turn = ((feature.rotation ?? 0) * Math.PI) / 180
+  const along = (d) => ({ x: feature.sketch_x + d * Math.sin(turn), y: feature.sketch_y - d * Math.cos(turn) })
+  return { ...along(half + offset), edge: along(half) }
+}
+
+/** The bearing of a point from a centre, in degrees clockwise from straight up (y down): 0 above, 90 to the right. */
+export const bearingOf = (centre, point) => (Math.atan2(point.x - centre.x, centre.y - point.y) * 180) / Math.PI
+
+/** A rotation in degrees within [0, 360), to one decimal place. */
+export function normalDegrees(degrees) {
+  const turned = ((degrees % 360) + 360) % 360
+  const rounded = Math.round(turned * 10) / 10
+  return rounded >= 360 ? 0 : rounded
+}

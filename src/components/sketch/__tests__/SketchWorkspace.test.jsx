@@ -858,3 +858,119 @@ describe("SketchWorkspace — detectable warning units (pilot sweep #3 D')", () 
     expect(await screen.findByText("Couldn't place the DWU: Page is deleted")).toBeInTheDocument()
   })
 })
+
+
+describe('SketchWorkspace — moving and turning a DWU (pilot sweep #3 D\')', () => {
+  const DWU = {
+    feature_id: 'dwu-1', pir_page_id: 'page-1', feature_type: 'detectable_warning', area_impact: 'marker_only',
+    sketch_x: 600, sketch_y: 400, rotation: 0, shape: 'rectangle', dimensions: { L: 2, W: 4 }, label: null,
+    pay_item_id: 'ci-2', computed_quantity: 8, quantity: 8, claimed_by_idr_id: null, constructed_on: null,
+    updated_at: '2026-12-10T12:00:00Z',
+  }
+  const dwuButton = () => screen.getByRole('button', { name: /^Detectable warning unit: / })
+  const dwuOutline = () => dwuButton().querySelector('[data-testid="feature"] polygon')
+  const handleCircle = () => screen.getByTestId('dwu-rotate-handle').querySelector('circle')
+
+  beforeEach(() => {
+    api.listPirFeatures.mockResolvedValue([structuredClone(DWU)])
+    api.updateFeature.mockImplementation(async (id, body) => ({ ...DWU, ...body, updated_at: '2026-12-10T12:05:00Z' }))
+  })
+
+  it('drags a DWU to a new place, the outline following the pointer, and saves it on release', async () => {
+    await renderLoaded()
+    const before = dwuOutline().getAttribute('points')
+    press(dwuButton(), 600, 400)
+    moveTo(650, 430)
+    expect(dwuButton()).toHaveAttribute('data-dragging', 'true')
+    expect(dwuOutline().getAttribute('points')).not.toBe(before)
+    expect(api.updateFeature).not.toHaveBeenCalled() // nothing saved while dragging
+    release(650, 430)
+    await waitFor(() => expect(api.updateFeature).toHaveBeenCalledWith('dwu-1', { sketch_x: 650, sketch_y: 430 }))
+    expect(screen.getByTestId('dwu-panel')).toBeInTheDocument()
+  })
+
+  it('saves nothing for a press without a move', async () => {
+    await renderLoaded()
+    click(dwuButton(), 600, 400)
+    expect(await screen.findByTestId('dwu-panel')).toBeInTheDocument()
+    expect(api.updateFeature).not.toHaveBeenCalled()
+  })
+
+  it('puts it back on Esc while dragging', async () => {
+    await renderLoaded()
+    const before = dwuOutline().getAttribute('points')
+    press(dwuButton(), 600, 400)
+    moveTo(700, 500)
+    await userEvent.keyboard('{Escape}')
+    expect(dwuOutline().getAttribute('points')).toBe(before)
+    release(700, 500)
+    expect(api.updateFeature).not.toHaveBeenCalled()
+  })
+
+  it('puts a refused move back and says why', async () => {
+    api.updateFeature.mockRejectedValue(new Error('DWU is deleted'))
+    await renderLoaded()
+    const before = dwuOutline().getAttribute('points')
+    press(dwuButton(), 600, 400)
+    moveTo(650, 430)
+    release(650, 430)
+    expect(await screen.findByText("Couldn't move the DWU: DWU is deleted")).toBeInTheDocument()
+    expect(dwuOutline().getAttribute('points')).toBe(before)
+  })
+
+  it('shows the rotation handle above the selected DWU only, centred over its top edge', async () => {
+    await renderLoaded()
+    expect(screen.queryByTestId('dwu-rotate-handle')).not.toBeInTheDocument()
+    click(dwuButton(), 600, 400)
+    await screen.findByTestId('dwu-panel')
+    expect(Number(handleCircle().getAttribute('cx'))).toBeCloseTo(600)
+    expect(Number(handleCircle().getAttribute('cy'))).toBeLessThan(380) // above the top edge (400 - 4 ft x 10 / 2)
+  })
+
+  it('turns the DWU about its centre with the handle, and saves the rotation on release', async () => {
+    await renderLoaded()
+    click(dwuButton(), 600, 400)
+    await screen.findByTestId('dwu-panel')
+    const cx = Number(handleCircle().getAttribute('cx'))
+    const cy = Number(handleCircle().getAttribute('cy'))
+    press(screen.getByTestId('dwu-rotate-handle'), cx, cy)
+    moveTo(700, 400) // straight to the right of the centre: a quarter turn clockwise
+    expect(screen.getByTestId('dwu-rotate-handle')).toHaveAttribute('data-rotating', 'true')
+    expect(api.updateFeature).not.toHaveBeenCalled()
+    release(700, 400)
+    await waitFor(() => expect(api.updateFeature).toHaveBeenCalledWith('dwu-1', { rotation: 90 }))
+    // The panel's numeric input stays, and shows the turn
+    expect(await screen.findByLabelText('Rotation (degrees)')).toHaveValue(90)
+  })
+
+  it('turns past straight up to a rotation within 0-360', async () => {
+    await renderLoaded()
+    click(dwuButton(), 600, 400)
+    await screen.findByTestId('dwu-panel')
+    const cx = Number(handleCircle().getAttribute('cx'))
+    const cy = Number(handleCircle().getAttribute('cy'))
+    press(screen.getByTestId('dwu-rotate-handle'), cx, cy)
+    moveTo(500, 400) // to the left: a quarter turn the other way
+    release(500, 400)
+    await waitFor(() => expect(api.updateFeature).toHaveBeenCalledWith('dwu-1', { rotation: 270 }))
+  })
+
+  it("gives a reader neither drag nor handle", async () => {
+    await renderLoaded({ writer: false })
+    press(dwuButton(), 600, 400)
+    moveTo(650, 430)
+    release(650, 430)
+    expect(await screen.findByTestId('dwu-panel')).toBeInTheDocument()
+    expect(screen.queryByTestId('dwu-rotate-handle')).not.toBeInTheDocument()
+    expect(api.updateFeature).not.toHaveBeenCalled()
+  })
+
+  it('leaves other features, and flags, without a handle', async () => {
+    api.listPirFeatures.mockResolvedValue([{ ...DWU, feature_id: 'tp-1', feature_type: 'tree_pit', shape: 'circle',
+      dimensions: { r: 1 } }])
+    await renderLoaded()
+    expect(screen.queryByRole('button', { name: /^Detectable warning unit: / })).not.toBeInTheDocument()
+    click(flagShape(1), 300, 200)
+    expect(screen.queryByTestId('dwu-rotate-handle')).not.toBeInTheDocument()
+  })
+})
