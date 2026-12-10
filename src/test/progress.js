@@ -6,13 +6,13 @@ export const ELM_ST = 'a1000000-0000-4000-8000-000000000002'
 export const OAK_ST = 'a1000000-0000-4000-8000-000000000003'
 export const TO_002 = 'b1000000-0000-4000-8000-000000000002'
 
-const NONE = { quantity: 0, flag_count: 0, value: 0 }
+const NONE = { quantity: 0, value: 0 }
 
 // One pay item of a rollup: every state empty unless given, the live total their sum
 export function progressItem(item_no, unit, unit_price, states = {}, extra = {}) {
   const buckets = { approved: NONE, in_flight: NONE, unclaimed: NONE, ...states }
   const sum = key => ['approved', 'in_flight', 'unclaimed'].reduce((total, state) => total + buckets[state][key], 0)
-  const live_total = { quantity: sum('quantity'), flag_count: sum('flag_count'), value: sum('value') }
+  const live_total = { quantity: sum('quantity'), value: sum('value') }
   return {
     pay_item_id: `c1000000-0000-4000-8000-${item_no.replace(/\W/g, '').padEnd(12, '0').slice(0, 12)}`,
     item_no, budget_code: 'SE384-CONS', description: `${item_no} description`, unit, unit_price, ...buckets,
@@ -22,8 +22,8 @@ export function progressItem(item_no, unit, unit_price, states = {}, extra = {})
   }
 }
 
-export const SIDEWALK = progressItem('4.13 AAS', 'SF', 11.29, { approved: { quantity: 383.44, flag_count: 10, value: 4329.04 } })
-export const CONCRETE = progressItem('73.21AC', 'CY', 141.16, { approved: { quantity: 3.006111111, flag_count: 5, value: 424.34 } })
+export const SIDEWALK = progressItem('4.13 AAS', 'SF', 11.29, { approved: { quantity: 383.44, value: 4329.04 } })
+export const CONCRETE = progressItem('73.21AC', 'CY', 141.16, { approved: { quantity: 3.006111111, value: 424.34 } })
 
 const ALL_APPROVED = { approved_value: 4753.38, live_total_value: 4753.38, approved_pct: 100 }
 const NOTHING = { approved_value: 0, live_total_value: 0, approved_pct: null }

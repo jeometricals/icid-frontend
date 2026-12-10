@@ -607,8 +607,8 @@ describe('ProgressPage — sidewalk progress from PIR flags', () => {
     expect(within(flagSection()).getByLabelText('Flag progress overall'))
       .toHaveTextContent('100.0% approved overall · $4,753.38 of $4,753.38 live')
     expect(flagRows(table)).toEqual([
-      ['4.13 AAS (SF)SE384-CONS', '4.13 AAS description', '383.44(10 flags)', '—', '—', '383.44(10 flags)', '100.0%'],
-      ['73.21AC (CY)SE384-CONS', '73.21AC description', '3.01(5 flags)', '—', '—', '3.01(5 flags)', '100.0%'],
+      ['4.13 AAS (SF)SE384-CONS', '4.13 AAS description', '383.44', '—', '—', '383.44', '100.0%'],
+      ['73.21AC (CY)SE384-CONS', '73.21AC description', '3.01', '—', '—', '3.01', '100.0%'],
     ])
     expect(screen.queryByRole('list', { name: 'Unmapped flags' })).not.toBeInTheDocument()
     expect(lastProgressCall()).toEqual(['HWS0023', { taskOrderId: undefined, propertyId: undefined }])

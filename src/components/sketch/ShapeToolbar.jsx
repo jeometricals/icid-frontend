@@ -15,10 +15,13 @@ const ICONS = {
 /**
  * The sketch's shape tools and its colour legend. One toggle button per shape (rectangle, trapezoid, right
  * triangle, polygon, arc); picking one arms it (clicking the page then places that shape), picking it again or Esc
- * disarms it. The legend gives the colour each surveyed thickness is drawn in.
- * Props: activeShape (or null), onPick(shape or null), disabled, disabledReason (shown under the buttons).
+ * disarms it. With `dwu`, a "DWU" button arms the detectable warning unit template the same way (pilot sweep #3 D':
+ * onPick('dwu'); clicking the page places a 2' x 4' unit). The legend gives the colour each surveyed thickness is
+ * drawn in.
+ * Props: activeShape (or null, or 'dwu'), onPick(shape or null), disabled, disabledReason (shown under the buttons),
+ * dwu (show the DWU button).
  */
-export default function ShapeToolbar({ activeShape, onPick, disabled = false, disabledReason = null }) {
+export default function ShapeToolbar({ activeShape, onPick, disabled = false, disabledReason = null, dwu = false }) {
   return (
     <div className="shrink-0 space-y-2">
       <div role="toolbar" aria-label="Shapes" className="flex flex-nowrap items-center gap-2">
@@ -45,6 +48,26 @@ export default function ShapeToolbar({ activeShape, onPick, disabled = false, di
             </button>
           )
         })}
+        {dwu && (
+          <button
+            type="button"
+            aria-pressed={activeShape === 'dwu'}
+            disabled={disabled}
+            onClick={() => onPick(activeShape === 'dwu' ? null : 'dwu')}
+            title="Detectable warning unit: click the page to place a 2' × 4' unit"
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed ${
+              activeShape === 'dwu'
+                ? 'border-violet-600 bg-violet-50 text-violet-800'
+                : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+            }`}
+          >
+            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+              <rect x="5" y="2" width="10" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              {[6, 10, 14].flatMap(y => [8, 12].map(x => <circle key={`${x},${y}`} cx={x} cy={y} r="1.1" />))}
+            </svg>
+            <span>DWU</span>
+          </button>
+        )}
         <ul aria-label="Thickness colours" className="flex flex-nowrap items-center gap-3 ml-2 whitespace-nowrap text-xs text-gray-600">
           {FLAG_THICKNESSES.map(({ value, label }) => (
             <li key={value} className="inline-flex items-center gap-1">

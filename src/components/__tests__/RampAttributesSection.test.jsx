@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import RampAttributesSection, { NOT_ENTERED, WITHIN } from '../RampAttributesSection'
-import { rampKeys } from '../../data/pedRampForm'
+import { dwArea, dwWidthProblem, rampKeys } from '../../data/pedRampForm'
 import * as api from '../../services/api'
 
 vi.mock('../../services/api', () => ({ getRampAttributes: vi.fn(), saveRampAttributes: vi.fn() }))
@@ -53,6 +53,42 @@ describe('RampAttributesSection', () => {
     expect(Object.keys(sent).sort()).toEqual(rampKeys('PERPENDICULAR').sort())
     expect(sent).toMatchObject({ ramp_id_label: 'R1', ramp_running_slope_pct: 7.5, is_there_ponding: false,
       dws_color: 'dark_on_light', ramp_width_in: null, comments: null })
+  })
+
+  it('takes a DW width in feet on every ramp type, showing its area at 2 ft deep (pilot sweep #3)', async () => {
+    const user = userEvent.setup()
+    api.getRampAttributes.mockResolvedValue(null)
+    api.saveRampAttributes.mockResolvedValue({ ...SAVED, warnings: [], dw_width_ft: '4.50' })
+    render(<RampAttributesSection property={RAMP} canEdit />)
+    await user.type(await screen.findByLabelText('Ramp width'), '60')
+    await user.type(screen.getByLabelText('DW width'), '4.5')
+    expect(screen.getByTestId('dw-area')).toHaveTextContent('DW area: 9.00 SF (width × 2 ft)')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(api.saveRampAttributes.mock.calls[0][1]).toMatchObject({ dw_width_ft: 4.5, ramp_width_in: 60 })
+    for (const rampType of ['PARALLEL', 'CUT_THROUGH']) expect(rampKeys(rampType)).toContain('dw_width_ft')
+  })
+
+  it.each([
+    ['5.01', '60', "DW width can't be wider than the ramp."],
+    ['-1', '', 'DW width must be a number, 0 or more.'],
+    ['1.234', '', 'DW width takes at most two decimal places.'],
+  ])('keeps Save off for a DW width of %s (ramp %s in)', async (width, ramp, message) => {
+    const user = userEvent.setup()
+    api.getRampAttributes.mockResolvedValue(null)
+    render(<RampAttributesSection property={RAMP} canEdit />)
+    if (ramp) await user.type(await screen.findByLabelText('Ramp width'), ramp)
+    await user.type(await screen.findByLabelText('DW width'), width)
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(screen.queryByTestId('dw-area')).not.toBeInTheDocument()
+  })
+
+  it('checks a parallel ramp\'s DW against its bottom landing width', () => {
+    expect(dwWidthProblem({ dw_width_ft: '5', bottom_landing_width_in: '48' })).toBe("DW width can't be wider than the ramp.")
+    expect(dwWidthProblem({ dw_width_ft: '4', bottom_landing_width_in: '48' })).toBeNull()
+    expect(dwWidthProblem({ dw_width_ft: '12' })).toBeNull() // no ramp width to check against
+    expect(dwArea({ dw_width_ft: '3' })).toBe(6)
+    expect(dwArea({ dw_width_ft: '' })).toBeNull()
   })
 
   it('keeps Save off while a measurement isn\'t a number', async () => {

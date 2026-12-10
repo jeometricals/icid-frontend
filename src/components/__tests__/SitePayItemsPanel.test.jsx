@@ -8,7 +8,7 @@ import * as AuthContext from '../../contexts/AuthContext'
 import { DEMO_USER, TEST_USER } from '../../test/users'
 
 vi.mock('../../services/api', () => ({
-  getIdr: vi.fn(), listReportSites: vi.fn(), getContractItems: vi.fn(), getIdrFlags: vi.fn(), getIdrSegments: vi.fn(),
+  getIdr: vi.fn(), listReportSites: vi.fn(), getContractItems: vi.fn(), getIdrFlags: vi.fn(), getIdrFeatures: vi.fn(async () => ({ features: [] })), getIdrSegments: vi.fn(),
   listSitePayItems: vi.fn(), addSitePayItem: vi.fn(), updateSitePayItem: vi.fn(), removeSitePayItem: vi.fn(),
 }))
 
@@ -35,6 +35,7 @@ beforeEach(() => {
       pay_item_description: '4in sidewalk', unit: 'SF', amount: 99 },
   ] })
   api.getIdrSegments.mockResolvedValue({ segments: [] })
+  api.getIdrFeatures.mockResolvedValue({ features: [] })
   api.listSitePayItems.mockResolvedValue({ rows: [], audit: [] })
   api.addSitePayItem.mockImplementation(async (_i, _r, _s, body) => ({
     id: 'spi-1', quantity: Number(body.quantity), note: body.note, pay_item_ref: '4.13 AAS', budget_code: 'HW-200(S)',
@@ -74,6 +75,20 @@ describe('SitePayItemsPanel', () => {
     expect(api.listSitePayItems).toHaveBeenCalledWith('idr-1', 'rep-1', 'site-1')
     expect(api.listReportSites).toHaveBeenCalledWith('idr-1', 'rep-1')
     expect(api.getContractItems).toHaveBeenCalledWith('HWS0023')
+  })
+
+  it("lists this site's DWUs as a row of their own (pilot sweep #3 D')", async () => {
+    api.getIdrFeatures.mockResolvedValue({ features: [
+      { property_id: PROPERTY_ID, state: 'attributed', pay_item_ref: '4.13 DE', budget_code: 'HW-200(P)',
+        pay_item_description: 'Embedded Preformed Detectable Warning Units', unit: 'SF', amount: 8 },
+      { property_id: 'prop-0', state: 'attributed', pay_item_ref: '4.13 DE', budget_code: 'HW-200(P)',
+        pay_item_description: 'Embedded Preformed Detectable Warning Units', unit: 'SF', amount: 8 },
+    ] })
+    renderPanel()
+    const table = await within(await panel()).findByRole('table', { name: 'Pay items for this site' })
+    expect(await within(table).findByText('auto (1 DWU)')).toBeInTheDocument()
+    expect(within(table).getByLabelText('Auto quantity of 4.13 DE')).toHaveValue(8)
+    expect(api.getIdrFeatures).toHaveBeenCalledWith('idr-1')
   })
 
   it('calls an IDR without a number a Draft', async () => {

@@ -3,7 +3,8 @@ import SketchPatterns, { FLAG_NUMBER_COLOR, NON_ASSESSABLE_INK, fillUrl } from '
 const FILLS = [
   { fill: 'stipple', label: 'New 4" (assessable)' },
   { fill: 'white', label: 'New 7" (assessable)' },
-  { fill: 'hatch', label: 'Existing / non-assessable' },
+  { fill: 'hatch', label: 'Non-assessable' },
+  { fill: 'existing', label: 'Existing' },
   { fill: 'stripes', label: 'Non-assessable area (A1, A2, ...)' },
 ]
 
@@ -20,7 +21,8 @@ function Swatch({ children }) {
 
 /**
  * The sketch's key, a small box always shown in the lower-left of the page (unturned, and taking no clicks): the
- * four fills, the cross on a non-assessable flag, the flag-number circle and the north marker. No props.
+ * five fills (non-assessable and existing apart since pilot sweep #3), the cross on a non-assessable flag, the corner
+ * quadrant, the flag-number circle and the north marker. No props.
  */
 export default function SketchLegend() {
   return (
@@ -45,7 +47,13 @@ export default function SketchLegend() {
           <Swatch>
             <path d="M3 3 L11 11 M11 3 L3 11" stroke={NON_ASSESSABLE_INK} strokeWidth="1.5" />
           </Swatch>
-          <span>Non-assessable</span>
+          <span>Non-assessable flag</span>
+        </li>
+        <li className="flex items-center gap-1.5">
+          <Swatch>
+            <path d="M1.5 12.5 H12.5 A11 11 0 0 0 1.5 1.5 Z" fill="#ffffff" stroke="#6b7280" />
+          </Swatch>
+          <span>Corner quadrant (non-assessable)</span>
         </li>
         <li className="flex items-center gap-1.5">
           <Swatch>

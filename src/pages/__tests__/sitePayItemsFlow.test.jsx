@@ -25,7 +25,7 @@ vi.mock('../../services/api', async (importOriginal) => {
     listPirFeatures: vi.fn(), listPirSegments: vi.fn(), listPirMatchLines: vi.fn(), listFlagNonAssessableAreas: vi.fn(),
     getPageTitleBlock: vi.fn(), updatePirTitleBlock: vi.fn(), getPropertyPayItemSummary: vi.fn(),
     // The IDR, its sites and their pay items
-    getIdr: vi.fn(), getContractItems: vi.fn(), getIdrFlags: vi.fn(), getIdrSegments: vi.fn(),
+    getIdr: vi.fn(), getContractItems: vi.fn(), getIdrFlags: vi.fn(), getIdrFeatures: vi.fn(async () => ({ features: [] })), getIdrSegments: vi.fn(),
     listReportSites: vi.fn(), importReportSite: vi.fn(), updateReportSite: vi.fn(), removeReportSite: vi.fn(),
     listSitePayItems: vi.fn(), addSitePayItem: vi.fn(), updateSitePayItem: vi.fn(), removeSitePayItem: vi.fn(),
     getPayItemSources: vi.fn(),

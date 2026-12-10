@@ -61,6 +61,23 @@ export function parseDimensions(shape, typed) {
   return values
 }
 
+// A flag's classification (pilot sweep #3): assessable, non-assessable, or existing (sidewalk that stays, drawn for
+// context and never billed or assessed)
+export const CLASSIFICATIONS = [
+  { value: 'assessable', label: 'Assessable' },
+  { value: 'non_assessable', label: 'Non-assessable' },
+  { value: 'existing', label: 'Existing' },
+]
+
+// What a corner quadrant can't be (the backend refuses it)
+export const CORNER_QUADRANT_EXISTING = 'Corner quadrant (not for an existing flag)'
+
+/** Which of CLASSIFICATIONS a flag is. */
+export function classificationOf(flag) {
+  if (flag.is_existing) return 'existing'
+  return flag.surveyed_is_assessable ? 'assessable' : 'non_assessable'
+}
+
 // What the panel's inputs hold for a flag
 function draftOf(flag) {
   const dimensions = Object.fromEntries(Object.keys(DEFAULT_DIMENSIONS).map(shape => [shape, typedDimensions(shape, DEFAULT_DIMENSIONS[shape])]))
@@ -72,7 +89,7 @@ function draftOf(flag) {
     rotation: text(flag.rotation ?? 0),
     mark: flag.surveyed_mark,
     addedInField: flag.added_in_field,
-    assessable: flag.surveyed_is_assessable,
+    classification: classificationOf(flag),
     reason: flag.surveyed_non_assessable_reason ?? '',
     thickness: flag.surveyed_thickness,
     payItemId: flag.pay_item_id ?? null,
@@ -152,7 +169,11 @@ export default function FlagPanel({ flag, contractItems, writer, onSaved, onDele
 
   const changeShape = (shape) => {
     const typed = typedDimensions(shape, DEFAULT_DIMENSIONS[shape])
-    set({ shape, dimensions: { ...draft.dimensions, [shape]: typed } })
+    // The backend classifies a corner quadrant itself, and makes a flag leaving that shape assessable again
+    const classified = shape === 'corner_quadrant'
+      ? { classification: 'non_assessable', reason: 'corner_quadrant', thickness: '4in' }
+      : draft.shape === 'corner_quadrant' ? { classification: 'assessable', reason: '' } : {}
+    set({ shape, dimensions: { ...draft.dimensions, [shape]: typed }, ...classified })
     queue({ shape, dimensions: parseDimensions(shape, typed) })
   }
 
@@ -162,6 +183,9 @@ export default function FlagPanel({ flag, contractItems, writer, onSaved, onDele
   const rotationValid = finite(draft.rotation) !== null
   const reportedValid = draft.reported.trim() === '' || positive(draft.reported) !== null
   const overridden = flag.reported_quantity !== null && flag.reported_quantity !== undefined
+  // A corner quadrant is classified by the backend: non-assessable, its pay item picked for it (pilot sweep #3)
+  const cornerQuadrant = draft.shape === 'corner_quadrant'
+  const autoPayItem = contractItems?.find(item => item.contract_item_id === flag.pay_item_id)?.item_no
 
   const hint = (shown, message) => shown && <p role="alert" className="text-xs text-red-600 mt-1">{message}</p>
 
@@ -205,8 +229,10 @@ export default function FlagPanel({ flag, contractItems, writer, onSaved, onDele
             <label htmlFor="flag-shape" className="input-label">Shape</label>
             <select id="flag-shape" className="input-field" value={draft.shape} onChange={(e) => changeShape(e.target.value)}>
               {FLAG_SHAPES.map(({ value, label }) => {
-                const barred = value === 'corner_quadrant' && flag.bundled && draft.shape !== value
-                return <option key={value} value={value} disabled={barred}>{barred ? CORNER_QUADRANT_BUNDLED : label}</option>
+                const bundled = value === 'corner_quadrant' && flag.bundled && draft.shape !== value
+                const existing = value === 'corner_quadrant' && draft.classification === 'existing'
+                const barredLabel = bundled ? CORNER_QUADRANT_BUNDLED : existing ? CORNER_QUADRANT_EXISTING : label
+                return <option key={value} value={value} disabled={bundled || existing}>{barredLabel}</option>
               })}
             </select>
           </div>
@@ -329,19 +355,38 @@ export default function FlagPanel({ flag, contractItems, writer, onSaved, onDele
           {draft.addedInField && <p className="text-xs text-gray-500">A flag added in the field carries no mark.</p>}
         </fieldset>
 
-        <div>
-          <label className="inline-flex items-center gap-1.5">
-            <input
-              type="checkbox"
-              checked={draft.assessable}
-              onChange={(e) => {
-                set({ assessable: e.target.checked, reason: '' })
-                if (e.target.checked) queue({ surveyed_is_assessable: true, surveyed_non_assessable_reason: null })
-              }}
-            />
-            <span>Assessable</span>
-          </label>
-          {!draft.assessable && (
+        {cornerQuadrant ? (
+          <p className="text-gray-700" data-testid="corner-quadrant-classification">
+            Non-assessable ({autoPayItem ? `auto ${autoPayItem}` : 'automatic'})
+          </p>
+        ) : (
+        <fieldset>
+          <legend className="input-label">Classification</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {CLASSIFICATIONS.map(({ value, label }) => (
+              <label key={value} className="inline-flex items-center gap-1.5">
+                <input
+                  type="radio"
+                  name="flag-classification"
+                  value={value}
+                  checked={draft.classification === value}
+                  onChange={() => {
+                    set({ classification: value, reason: '', ...(value === 'existing' ? { payItemId: null } : {}) })
+                    if (value === 'assessable') {
+                      queue({ is_existing: false, surveyed_is_assessable: true, surveyed_non_assessable_reason: null })
+                    } else if (value === 'existing') {
+                      queue({ is_existing: true })
+                    }
+                  }}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+          {draft.classification === 'existing' && (
+            <p className="text-xs text-gray-500 mt-1">Existing sidewalk: drawn for context, never billed or assessed.</p>
+          )}
+          {draft.classification === 'non_assessable' && (
             <div className="mt-2">
               <label htmlFor="flag-reason" className="input-label">Non-assessable reason</label>
               <select
@@ -350,7 +395,9 @@ export default function FlagPanel({ flag, contractItems, writer, onSaved, onDele
                 value={draft.reason}
                 onChange={(e) => {
                   set({ reason: e.target.value })
-                  if (e.target.value) queue({ surveyed_is_assessable: false, surveyed_non_assessable_reason: e.target.value })
+                  if (e.target.value) {
+                    queue({ is_existing: false, surveyed_is_assessable: false, surveyed_non_assessable_reason: e.target.value })
+                  }
                 }}
               >
                 <option value="">Pick a reason...</option>
@@ -359,8 +406,10 @@ export default function FlagPanel({ flag, contractItems, writer, onSaved, onDele
               {hint(!draft.reason, 'Pick a reason to save it as non-assessable.')}
             </div>
           )}
-        </div>
+        </fieldset>
+        )}
 
+        {!cornerQuadrant && (
         <fieldset>
           <legend className="input-label">Surveyed thickness</legend>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -378,7 +427,9 @@ export default function FlagPanel({ flag, contractItems, writer, onSaved, onDele
             ))}
           </div>
         </fieldset>
+        )}
 
+        {draft.classification !== 'existing' && (
         <div>
           <span className="input-label" id="flag-pay-item-label">Pay item</span>
           <ContractItemPicker
@@ -389,6 +440,7 @@ export default function FlagPanel({ flag, contractItems, writer, onSaved, onDele
             onChange={(contractItemId) => { set({ payItemId: contractItemId }); queue({ pay_item_id: contractItemId }) }}
           />
         </div>
+        )}
 
         <div>
           <label htmlFor="flag-reported" className="input-label">Reported quantity (SF)</label>

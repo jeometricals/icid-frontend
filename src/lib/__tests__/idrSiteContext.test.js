@@ -42,9 +42,9 @@ describe('siteGeometryRows', () => {
     const flags = [flag(), flag({ amount: 2.255 }), flag({ state: 'claimed', amount: 10 })]
     expect(siteGeometryRows(flags, [segment()], SITE)).toEqual([
       { key: '4.08 AA|HW-200(S)', pay_item_id: 'ci-curb', pay_item_ref: '4.08 AA', budget_code: 'HW-200(S)', description: 'Concrete curb',
-        unit: 'LF', amount: 12.5, flags: 0, segments: 1 },
+        unit: 'LF', amount: 12.5, flags: 0, segments: 1, dwus: 0 },
       { key: '4.13 AAS|HW-200(S)', pay_item_id: 'ci-sw', pay_item_ref: '4.13 AAS', budget_code: 'HW-200(S)', description: '4in sidewalk',
-        unit: 'SF', amount: 52.26, flags: 3, segments: 0 },
+        unit: 'SF', amount: 52.26, flags: 3, segments: 0, dwus: 0 },
     ])
   })
 
@@ -53,6 +53,27 @@ describe('siteGeometryRows', () => {
       flag({ amount: null })]
     expect(siteGeometryRows(flags, [segment({ amount: null })], SITE)).toEqual([])
     expect(siteGeometryRows(undefined, undefined, SITE)).toEqual([])
+  })
+})
+
+describe("siteGeometryRows with detectable warning units (pilot sweep #3 D')", () => {
+  const dwu = (extra = {}) => ({ property_id: SITE, state: 'attributed', pay_item_id: 'ci-dwu', pay_item_ref: '4.13 DE',
+    budget_code: 'HW-200(P)', pay_item_description: 'Embedded Preformed Detectable Warning Units', unit: 'SF', amount: 8, ...extra })
+
+  it('adds a row of their own beside the flags and counts them', () => {
+    expect(siteGeometryRows([flag()], [], SITE, [dwu(), dwu({ amount: 10 }), dwu({ state: 'excluded' })])).toEqual([
+      { key: '4.13 AAS|HW-200(S)', pay_item_id: 'ci-sw', pay_item_ref: '4.13 AAS', budget_code: 'HW-200(S)', description: '4in sidewalk',
+        unit: 'SF', amount: 40, flags: 1, segments: 0, dwus: 0 },
+      { key: '4.13 DE|HW-200(P)', pay_item_id: 'ci-dwu', pay_item_ref: '4.13 DE', budget_code: 'HW-200(P)',
+        description: 'Embedded Preformed Detectable Warning Units', unit: 'SF', amount: 18, flags: 0, segments: 0, dwus: 2 },
+    ])
+  })
+
+  it('names them in the source and in what another IDR billed', () => {
+    expect(autoSourceText({ flags: 0, segments: 0, dwus: 1 })).toBe('auto (1 DWU)')
+    expect(autoSourceText({ flags: 2, segments: 0, dwus: 3 })).toBe('auto (2 flags, 3 DWUs)')
+    const billed = dwu({ state: 'claimed_elsewhere', claimed_by_idr_id: 'id-1', claimed_by_idr_number: 'IDR-001', constructed_on: '2026-12-09' })
+    expect(claimedElsewhereNote([], [], SITE, [billed])).toBe('1 DWU here was billed by IDR-001 (12/9/26).')
   })
 })
 

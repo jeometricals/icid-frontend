@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SketchCanvas, { claimBadgeText } from '../SketchCanvas'
 
@@ -164,6 +164,21 @@ describe('SketchCanvas — the SMART PIR layers', () => {
     layer('features').querySelectorAll('[data-testid="feature"]').forEach(feature => expect(feature).toHaveClass('pointer-events-none'))
   })
 
+  it('fills an existing flag grey and crosses out neither it nor a corner quadrant (pilot sweep #3)', () => {
+    const flags = [{ ...FLAGS[2], is_existing: true }, { ...FLAGS[0], shape: 'corner_quadrant', surveyed_is_assessable: false,
+      dimensions: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 } }]
+    renderSmart({ flags })
+    const existing = screen.getByRole('button', { name: `Flag #${FLAGS[2].display_order}` })
+    expect(existing.dataset.fill).toBe('existing')
+    expect(existing.querySelector('polygon').getAttribute('fill')).toBe('#e5e7eb')
+    expect(existing.querySelector('[data-testid="non-assessable-cross"]')).toBeNull()
+    const quadrant = screen.getByRole('button', { name: `Flag #${FLAGS[0].display_order}` })
+    expect(quadrant.dataset.fill).toBe('white')
+    expect(quadrant.querySelector('[data-testid="non-assessable-cross"]')).toBeNull()
+    expect(layer('group-labels')).toHaveTextContent('Existing')
+    expect(layer('group-labels')).toHaveTextContent('Corner Qd')
+  })
+
   it('shows the legend in the lower-left, unturned, on every page', () => {
     renderSmart({ page: { ...PAGE, rotation_deg: 90 } })
     const legend = screen.getByRole('note', { name: 'Sketch legend' })
@@ -172,7 +187,11 @@ describe('SketchCanvas — the SMART PIR layers', () => {
     expect(legend).toHaveClass('bottom-2', 'left-2')
     expect(legend).toHaveTextContent('New 4" (assessable)')
     expect(legend).toHaveTextContent('New 7" (assessable)')
-    expect(legend).toHaveTextContent('Existing / non-assessable')
+    expect(legend).not.toHaveTextContent('Existing / non-assessable')
+    const rows = within(legend).getAllByRole('listitem').map(item => item.textContent)
+    // Pilot sweep #3: existing and non-assessable are rows of their own, and the corner quadrant has one
+    expect(rows).toEqual(expect.arrayContaining(['Non-assessable', 'Existing', 'Non-assessable flag',
+      'Corner quadrant (non-assessable)']))
     expect(legend).toHaveTextContent('Non-assessable area')
     expect(legend).toHaveTextContent('North')
   })

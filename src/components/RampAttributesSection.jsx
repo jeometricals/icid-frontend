@@ -1,12 +1,12 @@
 import { useEffect, useId, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import { RAMP_COMMENTS_MAX, RAMP_FIELDS, rampKeys } from '../data/pedRampForm'
+import { RAMP_COMMENTS_MAX, RAMP_FIELDS, dwArea, dwWidthProblem, rampKeys } from '../data/pedRampForm'
 import { rampTypeLabel } from '../data/propertyKinds'
 import { getRampAttributes, saveRampAttributes } from '../services/api'
 
 export const NOT_ENTERED = 'Not entered yet.'
 export const WITHIN = 'Every value entered is within the ADA advisories.'
-const UNITS = { pct: '%', in: 'in' }
+const UNITS = { pct: '%', in: 'in', ft: 'ft' }
 
 // A stored value as the form holds it: text, '' for none, 'true' / 'false' for a yes or no
 const shown = (value) => (value === null || value === undefined ? '' : String(value))
@@ -20,14 +20,15 @@ function sent(type, text) {
   const value = text.trim()
   if (value === '') return null
   if (type === 'yesno') return value === 'true'
-  if (type === 'pct' || type === 'in') return Number(value)
+  if (UNITS[type]) return Number(value)
   return value
 }
 
 /**
  * A ped ramp's attributes, the DOT form's section 5 for its ramp type, on the ramp's page (pedramp 2a): its answers on
  * the left and its measurements on the right, as the form lays them out, then comments. Slopes are in percent, lengths
- * in inches. The backend's ADA warnings are listed above the fields and mark the fields they name; they never stop a
+ * in inches; the DW width (pilot sweep #3, ICID's own) in feet, no wider than the ramp, its area (width x 2 ft) shown
+ * under the fields. The backend's ADA warnings are listed above the fields and mark the fields they name; they never stop a
  * save. A writer (canEdit) saves the whole set (Save, off until something changed or while a measurement isn't a
  * number); anyone else reads it. A cut-through's two ramps are two sites: each carries its own attributes.
  * Props: property (a ped ramp), canEdit.
@@ -66,8 +67,10 @@ export default function RampAttributesSection({ property, canEdit }) {
   const sending = Object.fromEntries(keys.map(key => [key, sent(types[key] ?? 'text', values[key] ?? '')]))
   const before = Object.fromEntries(keys.map(key => [key, sent(types[key] ?? 'text', shown(saved?.[key]))]))
   const changed = keys.some(key => sending[key] !== before[key])
-  const badNumber = keys.some(key => (types[key] === 'pct' || types[key] === 'in') && sending[key] !== null
-    && !Number.isFinite(sending[key]))
+  const badNumber = keys.some(key => UNITS[types[key]] && sending[key] !== null && !Number.isFinite(sending[key]))
+  // The DW width (pilot sweep #3), checked as the backend checks it, and its area at the fixed 2 ft depth
+  const dwProblem = dwWidthProblem(values)
+  const area = dwArea(values)
   const warnings = saved?.warnings ?? []
   const warned = new Set(warnings.map(warning => warning.field))
 
@@ -132,7 +135,8 @@ export default function RampAttributesSection({ property, canEdit }) {
           Ramp Attributes <span className="text-sm font-normal text-gray-500">— {rampTypeLabel(property.ramp_type)}</span>
         </h3>
         {canEdit && saved !== undefined && (
-          <button type="button" onClick={save} disabled={busy || !changed || badNumber} className="btn-primary">
+          <button type="button" onClick={save} disabled={busy || !changed || badNumber || Boolean(dwProblem)}
+            className="btn-primary">
             {busy ? 'Saving...' : 'Save'}
           </button>
         )}
@@ -169,6 +173,11 @@ export default function RampAttributesSection({ property, canEdit }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 content-start">{fields.answers.map(input)}</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 content-start">{fields.measurements.map(input)}</div>
           </div>
+          {area !== null && !dwProblem && (
+            <p className="mt-2 text-sm text-gray-700" data-testid="dw-area">
+              DW area: <span className="tabular-nums">{area.toFixed(2)}</span> SF (width × 2 ft)
+            </p>
+          )}
           <div className="mt-4">
             <label htmlFor={`${uid}-ramp-comments`} className="input-label">Comments</label>
             <textarea
@@ -182,6 +191,7 @@ export default function RampAttributesSection({ property, canEdit }) {
             />
           </div>
           {badNumber && <p role="alert" className="text-sm text-red-600 mt-2">Slopes and lengths must be numbers.</p>}
+          {dwProblem && !badNumber && <p role="alert" className="text-sm text-red-600 mt-2">{dwProblem}</p>}
           {saveError && <p role="alert" className="text-sm text-red-600 mt-2">{saveError}</p>}
         </>
       )}

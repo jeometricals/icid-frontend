@@ -6,7 +6,7 @@ import { saveFile } from './exports'
 // pay_items, unmapped_flag_count, unmapped_by_property, overall}:
 // - pay_items: by budget code then item number, only those a flag in scope is on (includeEmpty: every one a flag can
 //   fill): {pay_item_id, item_no, budget_code, description, unit (SF, SY, CY, EA), unit_price, approved, in_flight,
-//   unclaimed, live_total, approved_pct}; each state {quantity (unrounded), flag_count, value (to the cent)};
+//   unclaimed, live_total, approved_pct}; each state {quantity (unrounded), value (to the cent)} (no count since pilot sweep #3);
 //   approved_pct is null when the live total is 0.
 // - unmapped_by_property: [{property_id, display_address, flag_count}], the live flags that come to nothing in a pay item.
 // - overall: {approved_value, live_total_value, approved_pct (by value; null when nothing is live)}.

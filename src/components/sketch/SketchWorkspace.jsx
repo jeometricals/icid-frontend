@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Combine, RotateCw, Ruler, Sparkles } from 'lucide-react'
 import {
-  createFlagOnPage, createSegment, deleteFlag, getContractItems, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
+  createFeature, createFlagOnPage, createSegment, deleteFlag, updateFeature, getContractItems, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
   listPirFeatures, listPirMatchLines, listPirSegments, putSidewalkStrip, updateFlag,
 } from '../../services/api'
 import { newFlagValues } from '../../lib/flags'
+import { isDwu, isSquareFoot, newDwuValues } from '../../lib/dwu'
 import { bundleNumbers } from '../../lib/bundleGeometry'
 import { matchLineCaption, partnerOf } from '../../lib/matchLines'
 import { centreOf, scrollWindowTo, topOf } from '../../lib/pageScroll'
@@ -16,6 +17,7 @@ import BundleModal from './BundleModal'
 import BundlePanel from './BundlePanel'
 import CalibrateControl from './CalibrateControl'
 import CurbControl, { CURB_NO_ROLE, CURB_NO_SCALE } from './CurbControl'
+import DwuPanel from './DwuPanel'
 import FlagPanel from './FlagPanel'
 import FlagsFallbackList from './FlagsFallbackList'
 import SegmentsTable from './SegmentsTable'
@@ -42,6 +44,7 @@ export const BUNDLE_SELECT = 'Ctrl- or Cmd-click two or more flags to bundle the
 export const BUNDLE_LINE_READER = 'Bundled with other flags into one measurement.'
 export const BUNDLE_CROSS_PAGE = 'The flags are on more than one page'
 export const BUNDLE_CORNER_QUADRANT = "Corner-quadrant flags can't be bundled"
+export const BUNDLE_EXISTING = "Existing flags can't be bundled"
 
 // Adds a point unless it is on the last (a double-click's second click)
 const withPoint = (current, point) => {
@@ -107,6 +110,10 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * Curbs (Slice Y4a; CurbControl): a writer picks the type and pay item and draws a curb on one page as the strip is
  * drawn (its first click picks the page), saved on Finish, Enter or a double-click (createSegment). Clicking a curb
  * opens SegmentPanel.
+ * Detectable warning units (pilot sweep #3 D'): a writer arms "DWU" in the toolbar and clicks a scaled page to place a
+ * 2' x 4' unit there (createFeature; the backend gives it 4.13 DE), then it is selected; clicking one opens DwuPanel
+ * (width, depth, rotation, pay item, area). A writer drags a DWU to move it and its round handle to turn it, each saved
+ * on release (updateFeature; a refusal puts it back).
  * Scrolling (Slice Y4b): the page in view (the one across a line a third of the way down the window) is reported to
  * onPageVisible, for the URL's ?page= (not while a scroll this makes is under way). On mount it scrolls to initialFlagId's page, else to
  * initialPageNumber. [ and ] scroll to the page before or after the one in view, 1-9 to that page (not while typing or
@@ -133,6 +140,7 @@ export default function SketchWorkspace({
   const [selectedIds, setSelectedIds] = useState(initialFlagId ? [initialFlagId] : [])
   const [selectedBundle, setSelectedBundle] = useState(null)
   const [selectedSegment, setSelectedSegment] = useState(null)
+  const [selectedFeature, setSelectedFeature] = useState(null)
   const [bundling, setBundling] = useState(false)
   const [drawingCurb, setDrawingCurb] = useState(false)
   const [curbPage, setCurbPage] = useState(null) // the page a curb is being drawn on (its first click's)
@@ -204,12 +212,16 @@ export default function SketchWorkspace({
   const onePage = new Set(selectedFlags.map(flag => flag.pir_page_id)).size <= 1
   // A corner quadrant is measured on its own, never in a bundle (Slice Y5)
   const quadrant = selectedFlags.some(flag => flag.shape === 'corner_quadrant')
-  const canBundle = selectedFlags.length >= 2 && onePage && !quadrant
-  const bundleBar = quadrant ? BUNDLE_CORNER_QUADRANT : BUNDLE_CROSS_PAGE
+  // Nor is an existing flag, which is never billed (pilot sweep #3)
+  const existing = selectedFlags.some(flag => flag.is_existing)
+  const canBundle = selectedFlags.length >= 2 && onePage && !quadrant && !existing
+  const bundleBar = quadrant ? BUNDLE_CORNER_QUADRANT : existing ? BUNDLE_EXISTING : BUNDLE_CROSS_PAGE
   const numbers = bundleNumbers(flags)
   const lfItems = contractItems.filter(isLinearFoot)
   const canDrawCurb = writer && scaledPages.length > 0
   const pickedSegment = segments.find(segment => segment.segment_id === selectedSegment) ?? null
+  const pickedDwu = features.find(feature => feature.feature_id === selectedFeature && isDwu(feature)) ?? null
+  const sfItems = contractItems.filter(isSquareFoot)
   const drawingStrip = stripPage !== null
   const calibrating = calibratingPage !== null
   const stripOn = pageOf(stripPage)
@@ -220,21 +232,31 @@ export default function SketchWorkspace({
     setSelectedIds(id ? [id] : [])
     setSelectedBundle(null)
     setSelectedSegment(null)
+    setSelectedFeature(null)
   }
   const toggleSelected = (id) => {
     setSelectedIds(current => (current.includes(id) ? current.filter(found => found !== id) : [...current, id]))
     setSelectedBundle(null)
     setSelectedSegment(null)
+    setSelectedFeature(null)
   }
   const openBundle = (id) => {
     setSelectedIds([])
     setSelectedSegment(null)
+    setSelectedFeature(null)
     setSelectedBundle(id)
   }
   const openSegment = (id) => {
     setSelectedIds([])
     setSelectedBundle(null)
+    setSelectedFeature(null)
     setSelectedSegment(id)
+  }
+  const openFeature = (id) => {
+    setSelectedIds([])
+    setSelectedBundle(null)
+    setSelectedSegment(null)
+    setSelectedFeature(id)
   }
   // The PIR's flags again, quietly: a bundle formed, changed or broken up changes their measurement and quantities
   const refreshFlags = async () => {
@@ -355,6 +377,21 @@ export default function SketchWorkspace({
     }
   }
 
+  // A DWU dragged or turned on the canvas: shown at once, saved, put back when refused
+  const changeFeature = async (id, changes) => {
+    const before = features.find(feature => feature.feature_id === id)
+    if (!before) return
+    const replace = (next) => setFeatures(current => current.map(f => (f.feature_id === id ? next : f)))
+    setActionError(null)
+    replace({ ...before, ...changes })
+    try {
+      replace(await updateFeature(id, changes))
+    } catch (err) {
+      replace(before)
+      setActionError(`Couldn't ${'rotation' in changes ? 'turn' : 'move'} the DWU: ${err.message}`)
+    }
+  }
+
   const replaceFlag = (saved) => setFlags(current => current.map(flag => (flag.id === saved.id ? saved : flag)))
 
   const startStrip = (page) => {
@@ -421,6 +458,17 @@ export default function SketchWorkspace({
       return
     }
     setActionError(null)
+    if (activeShape === 'dwu') {
+      try {
+        const created = await createFeature(page.pir_page_id, newDwuValues(point))
+        setFeatures(current => [...current, created])
+        openFeature(created.feature_id)
+        setToast("DWU placed: 2' × 4'. Resize or turn it in the panel.")
+      } catch (err) {
+        setActionError(`Couldn't place the DWU: ${err.message}`)
+      }
+      return
+    }
     try {
       const created = await createFlagOnPage(page.pir_page_id, newFlagValues(activeShape, point, flags))
       setFlags(current => [...current, created])
@@ -514,6 +562,7 @@ export default function SketchWorkspace({
           onPick={(shape) => { stopCalibrating(); cancelStrip(); cancelCurb(); setActiveShape(shape) }}
           disabled={!canDraw || anyMode}
           disabledReason={writer && scaledPages.length === 0 ? NO_SCALE_REASON : null}
+          dwu={writer}
         />
         <CurbControl
           drawing={drawingCurb}
@@ -629,6 +678,9 @@ export default function SketchWorkspace({
                   onToggleSelect={toggleSelected}
                   onSelectBundle={bundleWriter ? openBundle : undefined}
                   onSelectSegment={openSegment}
+                  selectedFeatureId={pickedDwu?.feature_id ?? null}
+                  onSelectFeature={openFeature}
+                  onChangeFeature={writer ? changeFeature : undefined}
                   activeShape={canDraw && scaled ? activeShape : null}
                   calibrating={calibratingHere}
                   calibratePoints={calibratingHere ? calibratePoints : []}
@@ -673,6 +725,19 @@ export default function SketchWorkspace({
               flags={flags}
               onChanged={() => { refreshFlags() }}
               onUnbundled={() => { setSelectedBundle(null); refreshFlags(); setToast('Bundle broken up: each flag measured on its own again.') }}
+            />
+          ) : pickedDwu ? (
+            <DwuPanel
+              key={`${pickedDwu.feature_id}:${pickedDwu.rotation}:${pickedDwu.updated_at}`}
+              feature={pickedDwu}
+              sfItems={sfItems}
+              writer={writer}
+              onSaved={saved => setFeatures(current => current.map(f => (f.feature_id === saved.feature_id ? saved : f)))}
+              onDeleted={gone => {
+                setFeatures(current => current.filter(f => f.feature_id !== gone.feature_id))
+                setSelectedFeature(null)
+                setToast('DWU deleted.')
+              }}
             />
           ) : pickedSegment ? (
             <SegmentPanel

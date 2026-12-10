@@ -92,7 +92,7 @@ vi.mock('../../../services/api', () => ({
   getProjectById: vi.fn(),
   saveReport: vi.fn(),
   listReportSites: vi.fn(async () => []), getPayItemSources: vi.fn(async () => ({ pay_items: [] })),
-  getIdrFlags: vi.fn(async () => ({ flags: [] })), getIdrSegments: vi.fn(async () => ({ segments: [] })),
+  getIdrFlags: vi.fn(async () => ({ flags: [] })), getIdrFeatures: vi.fn(async () => ({ features: [] })), getIdrSegments: vi.fn(async () => ({ segments: [] })),
 }))
 
 // AttachmentsSection fetches its own data and needs AuthProvider; this page's tests only check where it is placed

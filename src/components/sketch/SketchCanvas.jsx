@@ -4,9 +4,10 @@ import FeatureGlyph from './FeatureGlyph'
 import SketchLegend from './SketchLegend'
 import SketchPatterns, { FLAG_NUMBER_COLOR, NON_ASSESSABLE_INK, fillUrl } from './SketchPatterns'
 import { boundsOf, centreOf, flagOutline, svgPoints } from '../../lib/flagGeometry'
-import { flagFill, labelSize, labelledAreas, thicknessRuns } from '../../lib/flagGroups'
+import { crossedOut, flagFill, labelSize, labelledAreas, thicknessRuns } from '../../lib/flagGroups'
 import { thicknessColor } from '../../lib/flags'
 import { captionPlacement } from '../../lib/matchLines'
+import { bearingOf, dwuHandle, dwuLabel, isDwu, normalDegrees } from '../../lib/dwu'
 import { toNativeCoords } from '../../lib/pageGeometry'
 import { areaReasonLabel, segmentTypeLabel } from '../../data/flagEnums'
 
@@ -48,12 +49,19 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  * rotation. Drawn as the DOT Construction Report draws it, bottom to top:
  * - segments (curb runs), each a polyline stroked by its type (SEGMENT_STYLES);
  * - flags: each its outline (lib/flagGeometry.js) stroked in its thickness's colour and filled by lib/flagGroups.js
- *   `flagFill` (light-blue stipple, white, tan hatch; SketchPatterns), with a cross when it isn't assessable; the
+ *   `flagFill` (light-blue stipple, white, tan hatch, light grey for an existing flag; SketchPatterns), with a cross
+ *   when it isn't assessable (`crossedOut`: not on a corner quadrant or an existing flag, pilot sweep #3); the
  *   selected one heavier and dashed;
  * - non-assessable areas, in yellow stripes, labelled A1, A2, ... at render time (`labelledAreas`);
- * - features, by their key symbols (FeatureGlyph);
+ * - features, by their key symbols (FeatureGlyph); a detectable warning unit (pilot sweep #3 D') takes clicks
+ *   (onSelectFeature) when nothing is being drawn or placed, the selected one (selectedFeatureId) with an amber halo.
+ *   For a writer (with onChangeFeature) a press on a DWU selects it and dragging moves it, its outline following the
+ *   pointer; the selected one has a round rotation handle above the middle of its top edge, and dragging it turns the
+ *   DWU about its centre. Letting go hands the change to onChangeFeature(id, {sketch_x, sketch_y} or {rotation});
+ *   Esc while dragging puts it back. Other features take no clicks;
  * - each flag's number in an orange circle at its top-left and its defect codes in its middle;
- * - "4\" Conc." / "7\" Conc." on each run of consecutive same-thickness flags that touch (`thicknessRuns`);
+ * - "4\" Conc." / "7\" Conc." on each run of consecutive same-thickness flags that touch, and "Existing" or
+ *   "Corner Qd" in the middle of such a flag (`thicknessRuns`);
  * - on a flag an approved IDR claimed (R1f), an "IDR #042" badge at its top-right, which opens that IDR (onOpenIdr).
  * Only the flags and the badges take clicks; the rest is drawing. A legend (SketchLegend) sits in the page's lower-left corner.
  * - A click on empty page: places the armed shape there (onPlace), else a calibration point while calibrating
@@ -80,7 +88,8 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  * Props: matchLines ([{line, caption, partner}], this page's), highlightedLineId, onMatchLineClick; page, flags, areas,
  * features and segments (this page's), selectedId, selectedIds, bundles ([{id, number,
  * flagIds}]), selectedBundleId, selectedSegmentId, drawingCurb, curbPoints, onCurbPoint, onCurbFinish,
- * onToggleSelect(id), onSelectBundle(id), onSelectSegment(id), activeShape, calibrating,
+ * onToggleSelect(id), onSelectBundle(id), onSelectSegment(id), selectedFeatureId, onSelectFeature(id),
+ * onChangeFeature(id, changes), activeShape, calibrating,
  * calibratePoints ([{x, y}]), writer, strip (the saved strip's points, or null), stripShown, drawingStrip,
  * stripPoints ([{x, y}]), tintedIds (flag ids), onStripPoint({x, y}), onStripFinish(),
  * onPlace({x, y}), onSelect(id or null), onMove(id, {x, y}), onCalibratePoint({x, y}), onOpenIdr(flag), onImageError, showCorners
@@ -91,12 +100,14 @@ export default function SketchCanvas({
   strip = null, stripShown = true, drawingStrip = false, stripPoints = [], tintedIds = [], onStripPoint, onStripFinish,
   onPlace, onSelect, onMove, onCalibratePoint, onOpenIdr, onImageError, showCorners = false,
   selectedIds = null, bundles = [], selectedBundleId = null, selectedSegmentId = null, drawingCurb = false, curbPoints = [],
-  onCurbPoint, onCurbFinish, onToggleSelect, onSelectBundle, onSelectSegment,
-  matchLines = [], highlightedLineId = null, onMatchLineClick,
+  onCurbPoint, onCurbFinish, onToggleSelect, onSelectBundle, onSelectSegment, selectedFeatureId = null, onSelectFeature,
+  onChangeFeature, matchLines = [], highlightedLineId = null, onMatchLineClick,
 }) {
   const boxRef = useRef(null)
   const [drag, setDrag] = useState(null) // {id, start, origin, at}: a selected flag being moved
   const [hover, setHover] = useState(null) // where the pointer is while drawing the strip
+  // A DWU being moved or turned: {id, mode ('move' | 'rotate'), start, origin, at, bearing, from, rotation}
+  const [dwuDrag, setDwuDrag] = useState(null)
   const tinted = new Set(tintedIds)
   const chosen = new Set(selectedIds ?? (selectedId ? [selectedId] : []))
   const drawingLine = drawingStrip || drawingCurb
@@ -116,6 +127,31 @@ export default function SketchCanvas({
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [drag])
+
+  // Esc puts a moved or turned DWU back as it was
+  useEffect(() => {
+    if (!dwuDrag) return undefined
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setDwuDrag(null)
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [dwuDrag])
+
+  // A press on a DWU (mode 'move') or on its rotation handle ('rotate'): selects it, and for a writer starts the drag
+  const pressDwu = (e, feature, mode) => {
+    e.stopPropagation()
+    if (e.button !== undefined && e.button !== 0) return
+    onSelectFeature?.(feature.feature_id)
+    if (!writer || !onChangeFeature) return
+    const start = native(e)
+    const origin = { x: feature.sketch_x, y: feature.sketch_y }
+    const from = feature.rotation ?? 0
+    setDwuDrag({ id: feature.feature_id, mode, start, origin, at: origin, bearing: bearingOf(origin, start), from, rotation: from })
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+  }
 
   const pressPage = (e) => {
     if (e.button !== undefined && e.button !== 0) return
@@ -146,6 +182,13 @@ export default function SketchCanvas({
 
   const movePointer = (e) => {
     if (drawingLine) setHover(native(e))
+    if (dwuDrag) {
+      const point = native(e)
+      setDwuDrag(current => current && (current.mode === 'move'
+        ? { ...current, at: { x: current.origin.x + point.x - current.start.x, y: current.origin.y + point.y - current.start.y } }
+        : { ...current, rotation: normalDegrees(current.from + bearingOf(current.origin, point) - current.bearing) }))
+      return
+    }
     if (!drag) return
     const point = native(e)
     setDrag(current => current && {
@@ -155,6 +198,16 @@ export default function SketchCanvas({
   }
 
   const release = () => {
+    if (dwuDrag) {
+      const { id, mode, origin, at, from, rotation } = dwuDrag
+      setDwuDrag(null)
+      if (mode === 'move' && Math.hypot(at.x - origin.x, at.y - origin.y) >= DRAG_THRESHOLD) {
+        onChangeFeature?.(id, { sketch_x: Math.round(at.x * 100) / 100, sketch_y: Math.round(at.y * 100) / 100 })
+      } else if (mode === 'rotate' && rotation !== normalDegrees(from)) {
+        onChangeFeature?.(id, { rotation })
+      }
+      return
+    }
     if (!drag) return
     const { id, origin, at } = drag
     setDrag(null)
@@ -187,7 +240,7 @@ export default function SketchCanvas({
         onPointerDown={pressPage}
         onPointerMove={movePointer}
         onPointerUp={release}
-        onPointerCancel={() => setDrag(null)}
+        onPointerCancel={() => { setDrag(null); setDwuDrag(null) }}
         onDoubleClick={() => {
           if (drawingStrip) onStripFinish?.()
           else if (drawingCurb) onCurbFinish?.()
@@ -282,7 +335,7 @@ export default function SketchCanvas({
                   className="pointer-events-none"
                 />
               )}
-              {flag.surveyed_is_assessable === false && (
+              {crossedOut(flag) && (
                 <path
                   data-testid="non-assessable-cross"
                   d={`M${centre.x - arm} ${centre.y - arm} L${centre.x + arm} ${centre.y + arm} M${centre.x + arm} ${centre.y - arm} L${centre.x - arm} ${centre.y + arm}`}
@@ -332,9 +385,57 @@ export default function SketchCanvas({
         </g>
 
         <g data-testid="features">
-          {features.map(feature => (
-            <FeatureGlyph key={feature.feature_id} feature={feature} scale={scale} size={text * 1.4} />
-          ))}
+          {features.map(stored => {
+            // A DWU being dragged is drawn where the pointer has it
+            const dragged = dwuDrag?.id === stored.feature_id
+            const feature = dragged
+              ? { ...stored, sketch_x: dwuDrag.at.x, sketch_y: dwuDrag.at.y, rotation: dwuDrag.rotation }
+              : stored
+            const glyph = <FeatureGlyph key={feature.feature_id} feature={feature} scale={scale} size={text * 1.4} />
+            const outline = feature.shape && scale ? flagOutline(feature, scale) : []
+            // A DWU is picked by its outline, unless something is being drawn or placed
+            if (!onSelectFeature || !isDwu(feature) || outline.length === 0) return glyph
+            const picked = feature.feature_id === selectedFeatureId
+            const busy = drawingLine || calibrating || activeShape
+            const movable = writer && Boolean(onChangeFeature)
+            const handle = picked && movable && !busy ? dwuHandle(feature, scale, text * 1.6) : null
+            return (
+              <g key={feature.feature_id} data-dwu={feature.feature_id}>
+                <g
+                  role="button"
+                  aria-label={`Detectable warning unit: ${dwuLabel(feature)}`}
+                  aria-pressed={picked}
+                  data-feature-id={feature.feature_id}
+                  data-dragging={dragged && dwuDrag.mode === 'move' ? 'true' : undefined}
+                  className={busy ? 'pointer-events-none' : movable ? 'cursor-move' : 'cursor-pointer'}
+                  onPointerDown={(e) => { if (!busy) pressDwu(e, stored, 'move') }}
+                >
+                  {picked && (
+                    <polygon points={svgPoints(outline)} fill="none" stroke={SEGMENT_SELECTED_INK} strokeOpacity="0.6"
+                      strokeWidth="6" vectorEffect="non-scaling-stroke" />
+                  )}
+                  {glyph}
+                  <polygon points={svgPoints(outline)} fill="transparent" stroke="transparent" strokeWidth="8"
+                    vectorEffect="non-scaling-stroke" />
+                </g>
+                {handle && (
+                  <g
+                    role="button"
+                    aria-label="Rotate DWU"
+                    data-testid="dwu-rotate-handle"
+                    data-rotating={dragged && dwuDrag.mode === 'rotate' ? 'true' : undefined}
+                    className="cursor-grab"
+                    onPointerDown={(e) => pressDwu(e, stored, 'rotate')}
+                  >
+                    <line x1={handle.edge.x} y1={handle.edge.y} x2={handle.x} y2={handle.y} stroke={SEGMENT_SELECTED_INK}
+                      strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                    <circle cx={handle.x} cy={handle.y} r={text * 0.45} fill="#ffffff" stroke={SEGMENT_SELECTED_INK}
+                      strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                  </g>
+                )}
+              </g>
+            )
+          })}
         </g>
 
         <g data-testid="flag-marks" className="pointer-events-none select-none">

@@ -104,6 +104,9 @@ const DWS_DETAILS = [
 const ALIGNED = ['dws_aligned_with_ramp', 'DWS aligned with ramp', 'select', YES_NO_NA]
 const CLEAR_SPACE = ['clear_space_within_crosswalk', 'Clear space within crosswalk', 'yesno']
 const GUTTER = [['gutter_cross_slope_pct', 'Gutter cross slope', 'pct'], ['gutter_flow_slope_pct', 'Gutter flow slope', 'pct']]
+// The detectable warning's width (pilot sweep #3): ICID's own, not on DOT's form; its depth is always DW_DEPTH_FT
+const DW_WIDTH = ['dw_width_ft', 'DW width', 'ft']
+export const DW_DEPTH_FT = 2
 
 export const RAMP_FIELDS = {
   PERPENDICULAR: {
@@ -126,7 +129,7 @@ export const RAMP_FIELDS = {
       ['left_sidewalk_cross_slope_pct', 'Left sidewalk cross slope', 'pct'],
       ['right_sidewalk_approach_width_in', 'Right sidewalk approach width', 'in'],
       ['right_sidewalk_running_slope_pct', 'Right sidewalk running slope', 'pct'],
-      ['right_sidewalk_cross_slope_pct', 'Right sidewalk cross slope', 'pct'],
+      ['right_sidewalk_cross_slope_pct', 'Right sidewalk cross slope', 'pct'], DW_WIDTH,
     ],
   },
   PARALLEL: {
@@ -142,7 +145,7 @@ export const RAMP_FIELDS = {
       ['right_ramp_running_slope_pct', 'Right ramp running slope', 'pct'],
       ['right_ramp_cross_slope_pct', 'Right ramp cross slope', 'pct'],
       ['right_ramp_length_in', 'Right ramp length', 'in'], ['right_ramp_width_in', 'Right ramp width', 'in'],
-      ...GUTTER,
+      ...GUTTER, DW_WIDTH,
     ],
   },
   CUT_THROUGH: {
@@ -150,11 +153,35 @@ export const RAMP_FIELDS = {
     measurements: [
       ['ramp_running_slope_pct', 'Ramp running slope', 'pct'], ['ramp_cross_slope_pct', 'Ramp cross slope', 'pct'],
       ['ramp_width_in', 'Ramp width', 'in'], ...GUTTER, ['cut_through_length_in', 'Cut-through length', 'in'],
-      ['min_clearance_between_dws_in', 'Min. clearance between DWS', 'in'],
+      ['min_clearance_between_dws_in', 'Min. clearance between DWS', 'in'], DW_WIDTH,
     ],
   },
 }
 export const RAMP_COMMENTS_MAX = 2000
+
+/**
+ * What is wrong with a ramp's DW width as typed, as the backend checks it: a number, 0 or more, to two places, and no
+ * wider than the ramp (a perpendicular or cut-through's ramp width, a parallel's bottom landing width, in inches; not
+ * checked while that is blank). Takes the form's values (text). Returns the message, or null.
+ */
+export function dwWidthProblem(values) {
+  const typed = (values.dw_width_ft ?? '').trim()
+  if (typed === '') return null
+  const width = Number(typed)
+  if (!Number.isFinite(width) || width < 0) return 'DW width must be a number, 0 or more.'
+  if (!/^\d*(\.\d{0,2})?$/.test(typed)) return 'DW width takes at most two decimal places.'
+  const rampText = (values.ramp_width_in ?? '').trim() || (values.bottom_landing_width_in ?? '').trim()
+  const ramp = Number(rampText)
+  if (rampText !== '' && Number.isFinite(ramp) && width * 12 > ramp) return "DW width can't be wider than the ramp."
+  return null
+}
+
+/** A DW's area in square feet, its width x DW_DEPTH_FT; null without a usable width. */
+export function dwArea(values) {
+  const typed = (values.dw_width_ft ?? '').trim()
+  const width = Number(typed)
+  return typed === '' || !Number.isFinite(width) || width < 0 ? null : width * DW_DEPTH_FT
+}
 
 /** A ramp type's fields, answers then measurements, then comments: the keys a save sends. */
 export const rampKeys = (rampType) => [

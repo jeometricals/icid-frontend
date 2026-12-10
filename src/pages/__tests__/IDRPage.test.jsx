@@ -84,7 +84,7 @@ vi.mock('../../services/api', () => ({
   revisePayItem: vi.fn(),
   addPayItem: vi.fn(),
   getIdrFlags: vi.fn(),
-  getIdrSegments: vi.fn(),
+  getIdrFeatures: vi.fn(async () => ({ features: [] })), getIdrSegments: vi.fn(),
   excludeIdrSegment: vi.fn(),
   includeIdrSegment: vi.fn(),
   downloadConstructionReportZip: vi.fn(),
