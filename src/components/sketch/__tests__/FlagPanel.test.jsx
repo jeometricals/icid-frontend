@@ -255,7 +255,7 @@ describe('FlagPanel — a corner quadrant (Slice Y5)', () => {
     renderPanel()
     await userEvent.selectOptions(screen.getByLabelText('Shape'), 'corner_quadrant')
     expect(screen.getByLabelText('H (height)')).toHaveValue('2')
-    await waitFor(() => expect(sent()).toEqual([{ shape: 'corner_quadrant', dimensions: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 } }]))
+    await waitFor(() => expect(sent()).toEqual([{ shape: 'corner_quadrant', dimensions: { H: 2, C: 8.49, R1: 6, R2: 6, A: 0, B: 0 } }]))
   })
 
   it('has no classification or thickness of its own: non-assessable, its pay item picked for it (pilot sweep #3)', () => {

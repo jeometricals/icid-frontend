@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { CORNER_QUADRANT_FIELDS, checkCornerQuadrant } from '../../lib/cornerQuadrant'
+import { RotateCcw } from 'lucide-react'
+import { CORNER_QUADRANT_FIELDS, autoChord, checkCornerQuadrant } from '../../lib/cornerQuadrant'
 
 // How long the preview waits for the next keystroke before it works the figures out again
 export const PREVIEW_DELAY_MS = 150
@@ -9,6 +10,27 @@ const ROWS = [['Arc', ['H', 'C']], ['Triangle', ['R1', 'R2']], ['Correction', ['
 const LABELS = Object.fromEntries(CORNER_QUADRANT_FIELDS.map(([key, label]) => [key, label]))
 
 const feet = (value) => Number(value).toFixed(2)
+
+/**
+ * What typing one field does to the card's values (D1): C typed is the inspector's own (manual); R1 or R2 typed while C
+ * is auto works C out again from them (left as it is while either leg isn't a length yet). Takes the values (text, and
+ * autoC), the field and what was typed. Returns the new values.
+ */
+export function typedField(typed, field, value) {
+  const next = { ...typed, [field]: value }
+  if (field === 'C') return { ...next, autoC: false }
+  if ((field === 'R1' || field === 'R2') && typed.autoC) {
+    const auto = autoChord(next.R1, next.R2)
+    if (auto !== null) next.C = String(auto)
+  }
+  return next
+}
+
+/** The card's values with C back on auto: worked out from R1 and R2 (as it is while they aren't lengths yet). */
+export function backToAuto(typed) {
+  const auto = autoChord(typed.R1, typed.R2)
+  return { ...typed, autoC: true, ...(auto !== null ? { C: String(auto) } : {}) }
+}
 
 /**
  * The OE sheet's corner-quadrant diagram, inline: the right triangle (legs R₁ and R₂), the arc segment A1 over its
@@ -43,7 +65,9 @@ export function CornerQuadrantDiagram() {
  * as the OE sheet prints them) and the outer area (the exact sum, halves up). "Save measurement" stays off until all six
  * are right and the area comes to more than 0. Under the working, "Non-assessable (automatic)": a corner quadrant's
  * classification is the backend's, so the panel offers it no thickness or assessable controls (pilot sweep #3).
- * Props: typed ({H, C, R1, R2, A, B} as text), onChange(typed), onSave(dimensions), disabled, saving.
+ * C (D1) is auto, √(R1² + R2²) in grey, worked out again as R1 or R2 is typed, until the inspector types one of their own
+ * (black, kept whatever the legs do); the ↻ button beside it puts it back on auto.
+ * Props: typed ({H, C, R1, R2, A, B} as text, and autoC), onChange(typed), onSave(dimensions), disabled, saving.
  */
 export default function CornerQuadrantCard({ typed, onChange, onSave, disabled = false, saving = false }) {
   const now = checkCornerQuadrant(typed)
@@ -71,16 +95,31 @@ export default function CornerQuadrantCard({ typed, onChange, onSave, disabled =
               {keys.map(field => (
                 <div key={field}>
                   <label htmlFor={`cq-${field}`} className="text-xs text-gray-600">{LABELS[field]}</label>
-                  <input
-                    id={`cq-${field}`}
-                    type="text"
-                    inputMode="decimal"
-                    className="input-field"
-                    value={typed[field]}
-                    disabled={disabled}
-                    aria-invalid={Boolean(now.problems[field])}
-                    onChange={(e) => onChange({ ...typed, [field]: e.target.value })}
-                  />
+                  <div className="flex items-center gap-1">
+                    <input
+                      id={`cq-${field}`}
+                      type="text"
+                      inputMode="decimal"
+                      className={`input-field ${field === 'C' ? (typed.autoC ? 'text-gray-400' : 'text-gray-900') : ''}`}
+                      value={typed[field]}
+                      disabled={disabled}
+                      aria-invalid={Boolean(now.problems[field])}
+                      aria-describedby={field === 'C' ? 'cq-C-state' : undefined}
+                      onChange={(e) => onChange(typedField(typed, field, e.target.value))}
+                    />
+                    {field === 'C' && !typed.autoC && !disabled && (
+                      <button type="button" onClick={() => onChange(backToAuto(typed))}
+                        title="Work C out from R1 and R2 again" aria-label="Set C back to auto"
+                        className="shrink-0 rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-800">
+                        <RotateCcw className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                  {field === 'C' && (
+                    <p id="cq-C-state" className="text-[11px] text-gray-500 mt-0.5" data-testid="cq-c-state">
+                      {typed.autoC ? 'Auto: √(R1² + R2²)' : 'Typed'}
+                    </p>
+                  )}
                   {now.problems[field] && (
                     <p role="alert" className="text-xs text-red-600 mt-1">{now.problems[field]}</p>
                   )}

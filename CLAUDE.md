@@ -1018,7 +1018,11 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
       place of the dimension inputs. The OE sheet's diagram as inline SVG (A1, R₁, R₂, A, B, H, C), six inputs two to a
       row (H and C, the arc; R1 and R2, the triangle; A and B, the correction, "Enter 0 if none"), each checked as typed
       (feet to two places; above 0, A and B 0 or more; the message under it), and the working beneath, worked out again
-      150 ms after the last keystroke (`PREVIEW_DELAY_MS`): H / C halves up to the hundredth, Coef from the OE's 50-entry
+      150 ms after the last keystroke (`PREVIEW_DELAY_MS`). **C is auto or typed (D1):** auto, it is √(R1² + R2²) to the
+      cent (`autoChord`), shown grey ("Auto: √(R1² + R2²)") and worked out again as R1 or R2 is typed or dragged; typing C
+      makes it the inspector's (black, "Typed"), kept whatever the legs do, until the ↻ beside it ("Set C back to auto").
+      Nothing stores which: a C equal to its legs' hypotenuse loads as auto (`isAutoChord`). A new one is H 2, R1 6, R2 6
+      and the auto C 8.49. The working: H / C halves up to the hundredth, Coef from the OE's 50-entry
       table, the arc segment, triangle and correction each **cut** to the cent as the OE sheet prints them, and the outer
       area (the exact sum, halves up: the backend's figure, 129.87 on BLK_13136_LOT_133). The six go together on "Save
       measurement", off until all are right and the area is above 0 (H / C outside 0.01-0.50 or a correction past the
@@ -1027,7 +1031,8 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
       the backend draws it: the right angle at the bottom left, legs R1 and R2, an arc of height H out of the hypotenuse
       and the A × B notch.
     - **Corner quadrants on the sketch (Slice Corner Quadrant Refinements; `lib/cornerQuadrantBoundary.js`).** Only R1,
-      R2, H, A and B are distances on the sketch; C is the formula's factor, never drawn nor dragged. The drawing's chord
+      R2, H, A and B are distances on the sketch; C is the formula's factor, never drawn nor dragged (an auto C follows
+      the legs a handle changes). The drawing's chord
       is the hypotenuse √(R1² + R2²), not C, so the drawn area isn't the formula's (the backend's) unless the two agree.
       - **Boundary and claims:** each quadrant is outlined dashed (1.5 px, `NON_ASSESSABLE_INK`). A page's other flags
         (no corner quadrant) with at least half their area inside its polygon (`claimedFlagIds`, `CLAIM_SHARE`; through

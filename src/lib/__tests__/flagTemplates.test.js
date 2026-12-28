@@ -42,7 +42,7 @@ describe('newFlagValues — inheritance (Slice Bulk Measurement A)', () => {
   it('never inherits from a corner quadrant', () => {
     const quadrant = { ...last, shape: 'corner_quadrant', dimensions: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 } }
     expect(inheritsFrom(quadrant)).toBe(false)
-    expect(newFlagValues('corner_quadrant', { x: 0, y: 0 }, [], quadrant).dimensions).toEqual({ H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 })
+    expect(newFlagValues('corner_quadrant', { x: 0, y: 0 }, [], quadrant).dimensions).toEqual({ H: 2, C: 8.49, R1: 6, R2: 6, A: 0, B: 0 })
     expect(newFlagValues('rectangle', { x: 0, y: 0 }, [], quadrant).surveyed_thickness).toBe('4in')
   })
 

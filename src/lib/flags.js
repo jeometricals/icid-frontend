@@ -6,14 +6,14 @@ export function nextDisplayOrder(flags) {
 }
 
 // The dimensions (feet) a flag of each shape is placed with: a 5 ft piece, to be edited in the panel (a corner
-// quadrant a small corner, H/C 0.25, no correction)
+// quadrant a small corner, no correction, its C the automatic one: √(6² + 6²))
 export const DEFAULT_DIMENSIONS = {
   rectangle: { L: 5, W: 5 },
   trapezoid: { a: 4, b: 6, w: 5 },
   triangle: { a: 5, b: 5 },
   polygon: { vertices: [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }, { x: 0, y: 5 }] },
   arc: { r: 5, theta: Math.PI },
-  corner_quadrant: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 },
+  corner_quadrant: { H: 2, C: 8.49, R1: 6, R2: 6, A: 0, B: 0 },
 }
 
 // What a new flag takes from the last flag saved in the workspace (Slice Bulk Measurement A): its classification, pay

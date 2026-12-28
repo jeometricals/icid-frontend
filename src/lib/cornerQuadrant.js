@@ -21,6 +21,25 @@ export const CORNER_QUADRANT_FIELDS = [
 export const RATIO_RANGE_MESSAGE = 'H/C must come to between 0.01 and 0.50 (the coefficient table\'s range).'
 export const CORRECTION_TOO_LARGE_MESSAGE = 'Correction rectangle exceeds arc + triangle - check inputs.'
 
+/**
+ * C worked out from the legs (D1): the hypotenuse √(R1² + R2²), to the cent, halves up; null unless both legs are
+ * numbers above 0. This is the drawing's own chord, so an auto C makes the formula's area the drawn one's.
+ */
+export function autoChord(R1, R2) {
+  const [a, b] = [Number(R1), Number(R2)]
+  if (!(a > 0) || !(b > 0)) return null
+  return Math.round(Math.hypot(a, b) * 100) / 100
+}
+
+/**
+ * Whether a corner quadrant's C is the automatic one (its legs' hypotenuse to the cent): there is no column for it, so
+ * a C that equals autoChord counts as auto, any other as typed by the inspector.
+ */
+export function isAutoChord({ C, R1, R2 }) {
+  const auto = autoChord(R1, R2)
+  return auto !== null && Math.abs(Number(C) - auto) < 0.005
+}
+
 // Points sampled along the drawn arc (as an arc flag's)
 const ARC_STEPS = 32
 
