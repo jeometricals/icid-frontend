@@ -1068,7 +1068,10 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     - **`FlagsFallbackList`** (R1b's `FlagsSection`, repurposed): every flag across the pages, read-only, by page
       then display order: Page, #, Shape, Thickness, Pay item ("item no — description", "—" for none, "Not in the
       catalog"), Area (computed), Reported. Clicking a row (or Enter) goes to its page (`?page=`) and selects it.
-      No flags reads "No flags yet."
+      No flags reads "No flags yet." **Reported** (`ReportedCell`) is the override in black; else, for a bundled flag,
+      its share of the bundle (`quantity`, which the backend works out from the measurement) in grey with a
+      "bundled" badge; else "—". Nothing stores the share: writing it into `reported_quantity` would make it an
+      override and freeze it against the remesh. (The SMART sheet's Derived quantity already carries it.)
     - **`SegmentsTable`** (Slice X.1): "Curb segments", every live segment of the PIR (`listPirSegments`, already read),
       by page then as listed: Page, Segment # (1..n), Shape (`segmentTypeLabel`: Concrete curb, Depressed concrete
       curb, ...), Dimensions ("34.25 ft · 3 runs" as drawn, the runs being `points.length - 1`; "no scale" while
