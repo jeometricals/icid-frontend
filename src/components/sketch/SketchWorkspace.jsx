@@ -4,7 +4,8 @@ import {
   createFeature, createFlagOnPage, createSegment, deleteFlag, updateFeature, getContractItems, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
   listPirFeatures, listPirMatchLines, listPirSegments, putSidewalkStrip, updateFlag,
 } from '../../services/api'
-import { newFlagValues } from '../../lib/flags'
+import { inheritsFrom, newFlagValues } from '../../lib/flags'
+import { applyTemplate, rangeIds, selectionText } from '../../lib/flagTemplates'
 import { isDwu, isSquareFoot, newDwuValues } from '../../lib/dwu'
 import { bundleNumbers } from '../../lib/bundleGeometry'
 import { matchLineCaption, partnerOf } from '../../lib/matchLines'
@@ -25,6 +26,7 @@ import SegmentPanel from './SegmentPanel'
 import ShapeToolbar from './ShapeToolbar'
 import SketchCanvas from './SketchCanvas'
 import StripControl, { STRIP_NO_ROLE, STRIP_NO_SCALE } from './StripControl'
+import TemplateMenu from './TemplateMenu'
 import Toast from '../Toast'
 
 export const NO_SCALE_REASON = "Set this page's scale (or calibrate) to draw flags."
@@ -119,6 +121,11 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * initialPageNumber. [ and ] scroll to the page before or after the one in view, 1-9 to that page (not while typing or
  * with a dialog open). Match lines (R1h.1a's) are drawn on their pages with MATCH LINE "A" — SEE PAGE 2; clicking a
  * caption eases the window (300 ms) to centre its partner line, whose caption lights up for a moment.
+ * Bulk measurement (Slice Bulk Measurement A): a new flag inherits the last saved flag's classification, pay item,
+ * rotation and defect codes (its dimensions too when the shape matches; lib/flags.js newFlagValues), none on a fresh
+ * load. Shift-click adds a range of the page's flags (by display order) to the selection, Esc clears it (after any armed
+ * shape), and the selection stays across pages. A writer's toolbar counts it and offers "Apply template" (TemplateMenu:
+ * one PATCH per flag, in page then display order, stopping at the first refusal); the selection stays afterwards.
  * Props: pir (id, project_id), pages, writer, stripWriter, bundleWriter (an OE, an RE or an admin: bundles),
  * onPageSaved(page) (a scale calibrated), onRotate(page), onSetScale(page), pageBusy (a page action under way),
  * onImageError, initialFlagId (?flag=), initialPageNumber (?page=), onPageVisible(pageNumber), onOpenIdr(flag).
@@ -160,6 +167,13 @@ export default function SketchWorkspace({
   const [stripBusy, setStripBusy] = useState(false)
   const [clearing, setClearing] = useState(null) // {pageId, error} while a clear is being confirmed
   const [highlightedLine, setHighlightedLine] = useState(null)
+  // Slice Bulk Measurement A: the last flag saved (a new flag inherits from it; not kept across reloads), the flag a
+  // Shift-click ranges from, the page in view (for the selection count) and a template being applied
+  const [lastSaved, setLastSaved] = useState(null)
+  const [anchorId, setAnchorId] = useState(initialFlagId)
+  const [pageInView, setPageInView] = useState(initialPageNumber)
+  const [templateProgress, setTemplateProgress] = useState(null)
+  const [templateRound, setTemplateRound] = useState(0) // bumped after a template is applied: the panel reads afresh
 
   const blocks = useRef({}) // each page's block, by page number
   const toolbarRef = useRef(null)
@@ -230,12 +244,24 @@ export default function SketchWorkspace({
 
   const setSelectedId = (id) => {
     setSelectedIds(id ? [id] : [])
+    setAnchorId(id)
     setSelectedBundle(null)
     setSelectedSegment(null)
     setSelectedFeature(null)
   }
   const toggleSelected = (id) => {
     setSelectedIds(current => (current.includes(id) ? current.filter(found => found !== id) : [...current, id]))
+    setAnchorId(id)
+    setSelectedBundle(null)
+    setSelectedSegment(null)
+    setSelectedFeature(null)
+  }
+  // Shift-click: the flags between the last clicked and this one, on this page, by display order, added to the selection
+  const rangeSelect = (id) => {
+    const clicked = flags.find(flag => flag.id === id)
+    if (!clicked) return
+    const range = rangeIds(flags, anchorId, clicked)
+    setSelectedIds(current => [...current, ...range.filter(found => !current.includes(found))])
     setSelectedBundle(null)
     setSelectedSegment(null)
     setSelectedFeature(null)
@@ -274,6 +300,7 @@ export default function SketchWorkspace({
     await scrollWindowTo(top, { smooth })
     if (pageNumber && pageNumber !== shown.current) {
       shown.current = pageNumber
+      setPageInView(pageNumber)
       onPageVisible?.(pageNumber)
     }
     window.setTimeout(() => { scrolling.current = false }, SETTLE_MS)
@@ -301,6 +328,7 @@ export default function SketchWorkspace({
       const first = inView.size === 0 ? 1 : Math.min(...inView)
       if (first !== shown.current) {
         shown.current = first
+        setPageInView(first)
         onPageVisible?.(first)
       }
     }, { rootMargin: '-33% 0px -66% 0px' })
@@ -393,6 +421,41 @@ export default function SketchWorkspace({
   }
 
   const replaceFlag = (saved) => setFlags(current => current.map(flag => (flag.id === saved.id ? saved : flag)))
+  // A flag saved in its panel (or created): replaced in the list, and the one the next new flag inherits from
+  const savedFlag = (saved) => {
+    replaceFlag(saved)
+    if (inheritsFrom(saved)) setLastSaved(saved)
+  }
+
+  // A template applied to the selected flags, one PATCH at a time; a failure stops it there, naming the flag. The
+  // selection stays, for the next action
+  const runTemplate = async (template) => {
+    const targets = [...selectedFlags].sort((a, b) => (
+      (pageOf(a.pir_page_id)?.page_number ?? 0) - (pageOf(b.pir_page_id)?.page_number ?? 0) || a.display_order - b.display_order))
+    if (targets.length === 0) return
+    setActionError(null)
+    setTemplateProgress({ done: 0, total: targets.length })
+    const { saved, failed } = await applyTemplate(targets, template, updateFlag,
+      (done, total) => setTemplateProgress({ done, total }))
+    setTemplateProgress(null)
+    saved.forEach(replaceFlag)
+    if (saved.length > 0 && inheritsFrom(saved[saved.length - 1])) setLastSaved(saved[saved.length - 1])
+    setTemplateRound(round => round + 1)
+    if (failed) {
+      const left = targets.length - saved.length - 1
+      setActionError(`Couldn't apply ${template.name} to flag #${failed.flag.display_order}: ${failed.message}. `
+        + `${saved.length} flag${saved.length === 1 ? ' was' : 's were'} updated`
+        + `${left > 0 ? `; ${left} after it ${left === 1 ? 'was' : 'were'} left unchanged` : ''}.`)
+    } else {
+      setToast(`${template.name} applied to ${saved.length} flag${saved.length === 1 ? '' : 's'}.`)
+    }
+    // A bundled flag's change moves its bundle's figures: read the flags again
+    if (targets.some(flag => flag.bundled)) refreshFlags()
+  }
+  const clearSelection = () => {
+    setSelectedIds([])
+    setAnchorId(null)
+  }
 
   const startStrip = (page) => {
     stopCalibrating()
@@ -470,8 +533,9 @@ export default function SketchWorkspace({
       return
     }
     try {
-      const created = await createFlagOnPage(page.pir_page_id, newFlagValues(activeShape, point, flags))
+      const created = await createFlagOnPage(page.pir_page_id, newFlagValues(activeShape, point, flags, lastSaved))
       setFlags(current => [...current, created])
+      if (inheritsFrom(created)) setLastSaved(created)
       setSelectedId(created.id)
     } catch (err) {
       setActionError(`Couldn't add the flag: ${err.message}`)
@@ -522,8 +586,10 @@ export default function SketchWorkspace({
         return
       }
       if (e.key === 'Escape') {
+        // One thing at a time: calibrating, then an armed shape, then the selection
         if (calibrating) stopCalibrating()
-        else setActiveShape(null)
+        else if (activeShape) setActiveShape(null)
+        else if (!dialogOpen && selectedIds.length > 0) clearSelection()
       } else if (e.key === 'Delete' && writer && selected && !calibrating && !dialogOpen) {
         e.preventDefault()
         remove(selected)
@@ -587,6 +653,17 @@ export default function SketchWorkspace({
               <span className="whitespace-nowrap">Bundle flags{selectedFlags.length >= 2 ? ` (${selectedFlags.length})` : ''}</span>
             </button>
           </span>
+        )}
+        {writer && (
+          <TemplateMenu
+            count={selectedFlags.length}
+            countText={selectionText(selectedFlags.length,
+              selectedFlags.filter(flag => pageOf(flag.pir_page_id)?.page_number === pageInView).length, pages.length)}
+            disabled={anyMode}
+            progress={templateProgress}
+            onApply={runTemplate}
+            onClear={clearSelection}
+          />
         )}
         <ComingButton icon={Sparkles} label="Auto-detect with AI" tooltip={AI_DETECT_TOOLTIP} />
       </div>
@@ -676,6 +753,7 @@ export default function SketchWorkspace({
                   onCurbPoint={(point) => addCurbPoint(page, point)}
                   onCurbFinish={finishCurb}
                   onToggleSelect={toggleSelected}
+                  onRangeSelect={rangeSelect}
                   onSelectBundle={bundleWriter ? openBundle : undefined}
                   onSelectSegment={openSegment}
                   selectedFeatureId={pickedDwu?.feature_id ?? null}
@@ -766,11 +844,11 @@ export default function SketchWorkspace({
                 </p>
               )}
               <FlagPanel
-                key={selected.id}
+                key={`${selected.id}:${templateRound}`}
                 flag={selected}
                 contractItems={contractItems}
                 writer={writer}
-                onSaved={replaceFlag}
+                onSaved={savedFlag}
                 onDelete={remove}
                 onOpenIdr={onOpenIdr}
               />
