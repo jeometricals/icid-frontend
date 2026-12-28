@@ -55,3 +55,22 @@ describe('FlagsFallbackList', () => {
     expect(screen.getByText(EMPTY_TEXT)).toBeInTheDocument()
   })
 })
+
+describe('FlagsFallbackList — Reported for a bundled flag', () => {
+  const cellOf = (row) => within(row).getAllByRole('cell')[6]
+
+  it('shows the override in black, else a bundled flag\'s share in grey with a badge, else a dash', () => {
+    renderList({ flags: [
+      flag('o', { display_order: 1, bundled: true, quantity: 30, reported_quantity: 30 }),
+      flag('s', { display_order: 2, bundled: true, quantity: 12.34 }),
+      flag('n', { display_order: 3, bundled: false, quantity: 25 }),
+    ] })
+    const [override, share, solo] = bodyRows().map(cellOf)
+    expect(override).toHaveTextContent(/^30\.00 SF$/)
+    expect(within(override).queryByText('bundled')).not.toBeInTheDocument()
+    expect(share).toHaveTextContent('12.34 SF')
+    expect(within(share).getByText('bundled')).toBeInTheDocument()
+    expect(share.firstChild).toHaveClass('text-gray-400')
+    expect(solo).toHaveTextContent(/^—$/)
+  })
+})

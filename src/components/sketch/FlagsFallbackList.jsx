@@ -5,9 +5,28 @@ import { contractItemLabel } from '../ContractItemPicker'
 export const EMPTY_TEXT = 'No flags yet.'
 
 /**
+ * A flag's Reported cell: its override in black; else, for a bundled flag, its share of the bundle (quantity) in grey
+ * with a "bundled" badge; else a dash.
+ * Props: flag (reported_quantity, bundled, quantity).
+ */
+export function ReportedCell({ flag }) {
+  if (flag.reported_quantity != null) return formatArea(flag.reported_quantity)
+  if (flag.bundled && flag.quantity != null) {
+    return (
+      <span className="text-gray-400" title="Its share of the bundle's measurement">
+        {formatArea(flag.quantity)}
+        <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600">bundled</span>
+      </span>
+    )
+  }
+  return '—'
+}
+
+/**
  * Every flag of a PIR, across all its pages, as a read-only table under the sketch workspace: page, #, shape,
  * thickness, pay item ("item no — description" from the project's contract items), area (computed) and reported
- * (the override, or a dash). Clicking a row (or Enter on it) jumps to the flag's page and selects it there; the
+ * (ReportedCell: the override; else a bundled flag's share, grey and badged; else a dash). Clicking a row (or Enter
+ * on it) jumps to the flag's page and selects it there; the
  * selected flag's row is highlighted. Nothing here is edited.
  * Props: flags, pages (for each flag's page number), contractItems, selectedId, onPick(flag, pageNumber).
  */
@@ -62,7 +81,7 @@ export default function FlagsFallbackList({ flags, pages, contractItems, selecte
                   </td>
                   <td className="px-4 py-3 text-sm whitespace-nowrap tabular-nums">{formatArea(flag.computed_quantity)}</td>
                   <td className="px-4 py-3 text-sm whitespace-nowrap tabular-nums">
-                    {flag.reported_quantity == null ? '—' : formatArea(flag.reported_quantity)}
+                    <ReportedCell flag={flag} />
                   </td>
                 </tr>
               ))}
