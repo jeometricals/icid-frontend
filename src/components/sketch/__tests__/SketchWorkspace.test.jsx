@@ -192,7 +192,8 @@ describe('SketchWorkspace — selecting and deleting', () => {
     await renderLoaded()
     click(flagShape(1), 300, 200)
     await userEvent.click(screen.getByRole('radio', { name: '7" as 4"' }))
-    await waitFor(() => expect(flagShape(1).querySelector('polygon')).toHaveAttribute('stroke', '#d97706'))
+    // The flag's own outline (behind it, the selection's blue rim)
+    await waitFor(() => expect(flagShape(1).querySelector('polygon:not([data-testid])')).toHaveAttribute('stroke', '#d97706'))
   })
 })
 
@@ -972,5 +973,154 @@ describe('SketchWorkspace — moving and turning a DWU (pilot sweep #3 D\')', ()
     expect(screen.queryByRole('button', { name: /^Detectable warning unit: / })).not.toBeInTheDocument()
     click(flagShape(1), 300, 200)
     expect(screen.queryByTestId('dwu-rotate-handle')).not.toBeInTheDocument()
+  })
+})
+
+describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () => {
+  const shiftPress = (target, x, y) => fireEvent.pointerDown(target, { clientX: x, clientY: y, button: 0, pointerId: 1, shiftKey: true })
+  const ctrlPress = (target, x, y) => fireEvent.pointerDown(target, { clientX: x, clientY: y, button: 0, pointerId: 1, ctrlKey: true })
+  // Seven flags on page 1, in a row 60 px apart, then one on page 2
+  const row = () => [
+    ...[1, 2, 3, 4, 5, 6, 7].map(n => flag(`f${n}`, { display_order: n, sketch_x: 60 * n, sketch_y: 200 })),
+    flag('f8', { display_order: 8, pir_page_id: 'page-2', sketch_x: 300, sketch_y: 200 }),
+  ]
+  const shape = (n) => flagShape(n)
+  const at = (n) => [60 * n, 200]
+  // A plain click with several pages drawn (each page has its own overlay)
+  const pick = (n) => {
+    press(shape(n), ...at(n))
+    fireEvent.pointerUp(screen.getAllByTestId('sketch-overlay')[0], { clientX: at(n)[0], clientY: 200, pointerId: 1 })
+  }
+
+  it('a new flag inherits the last saved flag, and an edit carries forward to the next', async () => {
+    flags = []
+    await renderLoaded()
+    await userEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+    click(overlay(), 300, 200)
+    await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalledTimes(1))
+    expect(api.createFlagOnPage.mock.calls[0][1].surveyed_thickness).toBe('4in') // the first: the defaults
+    // Edit it to 7" in the panel
+    await userEvent.click(await screen.findByRole('radio', { name: '7"' }))
+    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledWith('new', expect.objectContaining({ surveyed_thickness: '7in' })))
+    // The next one starts as 7"
+    click(overlay(), 700, 500)
+    await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalledTimes(2))
+    expect(api.createFlagOnPage.mock.calls[1][1]).toMatchObject({ display_order: 2, surveyed_thickness: '7in', sketch_x: 700 })
+  })
+
+  it("starts blank on a fresh load even when the PIR has flags", async () => {
+    flags = row()
+    await renderLoaded()
+    await userEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+    click(overlay(), 1000, 600)
+    await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalled())
+    expect(api.createFlagOnPage.mock.calls[0][1]).toMatchObject({ surveyed_thickness: '4in', surveyed_mark: 'number_only' })
+  })
+
+  it('Apply template is off with nothing selected, and PATCHes each selected flag', async () => {
+    flags = row()
+    await renderLoaded({ pages: PAGES })
+    const apply = screen.getByRole('button', { name: /Apply template/ })
+    expect(apply).toBeDisabled()
+    pick(1)
+    ctrlPress(shape(2), ...at(2))
+    ctrlPress(shape(3), ...at(3))
+    expect(screen.getByTestId('selection-count')).toHaveTextContent('3 flags selected (3 on this page)')
+    await userEvent.click(apply)
+    await userEvent.click(screen.getByRole('menuitem', { name: /Driveway 5×5×7"/ }))
+    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledTimes(3))
+    for (const id of ['f1', 'f2', 'f3']) {
+      expect(api.updateFlag).toHaveBeenCalledWith(id, expect.objectContaining({ surveyed_thickness: '7in', shape: 'rectangle', dimensions: { L: 5, W: 5 } }))
+    }
+    expect(await screen.findByText('Driveway 5×5×7" applied to 3 flags.')).toBeInTheDocument()
+    // The selection stays
+    expect(screen.getByTestId('selection-count')).toHaveTextContent('3 flags selected')
+    expect(shape(2)).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('applies to 5 without asking, and asks first for 6', async () => {
+    flags = row()
+    await renderLoaded()
+    click(shape(1), ...at(1))
+    shiftPress(shape(5), ...at(5))
+    await userEvent.click(screen.getByRole('button', { name: /Apply template/ }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /Standard/ }))
+    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledTimes(5))
+    expect(screen.queryByRole('group', { name: 'Confirm template' })).not.toBeInTheDocument()
+
+    api.updateFlag.mockClear()
+    shiftPress(shape(6), ...at(6))
+    await userEvent.click(screen.getByRole('button', { name: /Apply template/ }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /Non-assessable X/ }))
+    const confirm = screen.getByRole('group', { name: 'Confirm template' })
+    expect(confirm).toHaveTextContent('Apply Non-assessable X to 6 flags?')
+    expect(api.updateFlag).not.toHaveBeenCalled()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledTimes(6))
+    expect(api.updateFlag).toHaveBeenCalledWith('f6', expect.objectContaining({ surveyed_mark: 'cross', surveyed_is_assessable: false }))
+  })
+
+  it('a refusal mid-way stops there and names the flag', async () => {
+    flags = row()
+    api.updateFlag.mockImplementation(async (id, body) => {
+      if (id === 'f3') throw new Error('Internal server error')
+      return { ...flags.find(found => found.id === id), ...body }
+    })
+    await renderLoaded()
+    click(shape(1), ...at(1))
+    shiftPress(shape(5), ...at(5))
+    await userEvent.click(screen.getByRole('button', { name: /Apply template/ }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /Driveway/ }))
+    expect(await screen.findByText(/Couldn't apply Driveway 5×5×7" to flag #3: Internal server error\. 2 flags were updated; 2 after it were left unchanged\./))
+      .toBeInTheDocument()
+    expect(api.updateFlag.mock.calls.map(([id]) => id)).toEqual(['f1', 'f2', 'f3'])
+  })
+
+  it('Shift-click selects the range by display order; Esc and a click on empty page clear it', async () => {
+    flags = row()
+    await renderLoaded()
+    click(shape(2), ...at(2))
+    shiftPress(shape(5), ...at(5))
+    expect([2, 3, 4, 5].map(n => shape(n).getAttribute('aria-pressed'))).toEqual(['true', 'true', 'true', 'true'])
+    expect(shape(1)).toHaveAttribute('aria-pressed', 'false')
+    expect(shape(3).querySelector('[data-testid="selection-outline"]')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByTestId('selection-count')).not.toBeInTheDocument()
+
+    click(shape(2), ...at(2))
+    ctrlPress(shape(4), ...at(4))
+    click(overlay(), 1100, 700)
+    expect(screen.queryByTestId('selection-count')).not.toBeInTheDocument()
+  })
+
+  it('Esc disarms an armed shape before it clears the selection', async () => {
+    flags = row()
+    await renderLoaded()
+    click(shape(1), ...at(1))
+    await userEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Rectangle' })).toHaveAttribute('aria-pressed', 'false')
+    expect(shape(1)).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.keyboard('{Escape}')
+    expect(shape(1)).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('the selection spans pages, counted against the page in view', async () => {
+    flags = row()
+    await renderLoaded({ pages: PAGES })
+    pick(1)
+    ctrlPress(shape(2), ...at(2))
+    ctrlPress(shape(8), 300, 200) // on page 2
+    expect(screen.getByTestId('selection-count')).toHaveTextContent('3 flags selected (2 on this page)')
+    expect(shape(1)).toHaveAttribute('aria-pressed', 'true')
+    expect(shape(8)).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.queryByTestId('selection-count')).not.toBeInTheDocument()
+  })
+
+  it('a reader gets no template menu', async () => {
+    flags = row()
+    await renderLoaded({ writer: false })
+    expect(screen.queryByRole('button', { name: /Apply template/ })).not.toBeInTheDocument()
   })
 })

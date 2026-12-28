@@ -16,12 +16,25 @@ export const DEFAULT_DIMENSIONS = {
   corner_quadrant: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 },
 }
 
+// What a new flag takes from the last flag saved in the workspace (Slice Bulk Measurement A): its classification, pay
+// item, rotation and defect codes; its dimensions too when it is of the same shape. Never its place, number or reported
+// quantity. A corner quadrant is never inherited from (its classification is forced by the backend).
+const INHERITED_FIELDS = [
+  'rotation', 'surveyed_mark', 'surveyed_is_assessable', 'surveyed_non_assessable_reason', 'surveyed_thickness',
+  'added_in_field', 'pay_item_id', 'defect_codes', 'is_existing',
+]
+
+/** Whether a saved flag is one a new flag may inherit from: any but a corner quadrant. */
+export const inheritsFrom = (flag) => Boolean(flag) && flag.shape !== 'corner_quadrant'
+
 /**
  * The body of a flag placed by a click: the next display order, the shape with its default dimensions, centred on
- * the clicked point (native page pixels) and unrotated, marked "number only", assessable, 4" thick.
+ * the clicked point (native page pixels) and unrotated, marked "number only", assessable, 4" thick. With `last` (the
+ * last flag saved in the workspace, Slice Bulk Measurement A) it takes that flag's classification, pay item, rotation
+ * and defect codes, and its dimensions when it is of the same shape; a corner quadrant as `last` counts as none.
  */
-export function newFlagValues(shape, { x, y }, flags) {
-  return {
+export function newFlagValues(shape, { x, y }, flags, last = null) {
+  const values = {
     display_order: nextDisplayOrder(flags),
     shape,
     dimensions: structuredClone(DEFAULT_DIMENSIONS[shape]),
@@ -33,6 +46,14 @@ export function newFlagValues(shape, { x, y }, flags) {
     surveyed_thickness: '4in',
     added_in_field: false,
   }
+  if (!inheritsFrom(last)) return values
+  for (const field of INHERITED_FIELDS) {
+    // A null pay item isn't sent: the backend then gives a non-assessable flag its thickness's
+    if (last[field] === undefined || (field === 'pay_item_id' && last[field] === null)) continue
+    values[field] = structuredClone(last[field])
+  }
+  if (last.shape === shape && last.dimensions) values.dimensions = structuredClone(last.dimensions)
+  return values
 }
 
 // A flag's colour on the sketch, by its surveyed thickness (the toolbar's legend); an unknown one is grey

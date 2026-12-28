@@ -25,6 +25,8 @@ export const SEGMENT_STYLES = {
 }
 const segmentStyle = (type) => SEGMENT_STYLES[type] ?? SEGMENT_STYLES.other
 
+// A selected flag's outline (Slice Bulk Measurement A): a bright blue rim drawn behind its own stroke, about 2 px each side
+export const SELECTION_INK = '#0ea5e9'
 // The ink of the area outlines and their labels
 const AREA_INK = '#a16207'
 // The fill of the badge on a flag an approved IDR claimed (constructed)
@@ -76,8 +78,9 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  *   and the flags it would mark non-assessable (tintedIds) are tinted red.
  * - Bundles (Slice Y4a): each member's outline is stroked in violet over its own, and an "M1" label sits in the middle
  *   of the members' box; clicking the label opens the bundle (onSelectBundle).
- * - Ctrl- or Cmd-click on a flag adds it to the selection, or takes it out (onToggleSelect); a plain click selects it
- *   alone. Every flag in selectedIds is drawn selected; only a single selected flag (selectedId) is dragged.
+ * - Ctrl- or Cmd-click on a flag adds it to the selection, or takes it out (onToggleSelect); Shift-click adds the flags
+ *   from the last clicked to this one (onRangeSelect); a plain click selects it alone. Selected flags have a bright blue
+ *   rim (SELECTION_INK). Every flag in selectedIds is drawn selected; only a single selected flag (selectedId) is dragged.
  * - Curb runs take clicks (onSelectSegment) when nothing is being drawn; the selected one (selectedSegmentId) has an
  *   amber halo. While drawing a curb (drawingCurb), a click anywhere adds a point (onCurbPoint), a double-click
  *   finishes it (onCurbFinish), and the points so far are joined by a dashed line on to the pointer.
@@ -88,7 +91,7 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  * Props: matchLines ([{line, caption, partner}], this page's), highlightedLineId, onMatchLineClick; page, flags, areas,
  * features and segments (this page's), selectedId, selectedIds, bundles ([{id, number,
  * flagIds}]), selectedBundleId, selectedSegmentId, drawingCurb, curbPoints, onCurbPoint, onCurbFinish,
- * onToggleSelect(id), onSelectBundle(id), onSelectSegment(id), selectedFeatureId, onSelectFeature(id),
+ * onToggleSelect(id), onRangeSelect(id), onSelectBundle(id), onSelectSegment(id), selectedFeatureId, onSelectFeature(id),
  * onChangeFeature(id, changes), activeShape, calibrating,
  * calibratePoints ([{x, y}]), writer, strip (the saved strip's points, or null), stripShown, drawingStrip,
  * stripPoints ([{x, y}]), tintedIds (flag ids), onStripPoint({x, y}), onStripFinish(),
@@ -100,7 +103,7 @@ export default function SketchCanvas({
   strip = null, stripShown = true, drawingStrip = false, stripPoints = [], tintedIds = [], onStripPoint, onStripFinish,
   onPlace, onSelect, onMove, onCalibratePoint, onOpenIdr, onImageError, showCorners = false,
   selectedIds = null, bundles = [], selectedBundleId = null, selectedSegmentId = null, drawingCurb = false, curbPoints = [],
-  onCurbPoint, onCurbFinish, onToggleSelect, onSelectBundle, onSelectSegment, selectedFeatureId = null, onSelectFeature,
+  onCurbPoint, onCurbFinish, onToggleSelect, onRangeSelect, onSelectBundle, onSelectSegment, selectedFeatureId = null, onSelectFeature,
   onChangeFeature, matchLines = [], highlightedLineId = null, onMatchLineClick,
 }) {
   const boxRef = useRef(null)
@@ -169,6 +172,10 @@ export default function SketchCanvas({
     if (e.button !== undefined && e.button !== 0) return
     if ((e.ctrlKey || e.metaKey) && onToggleSelect) {
       onToggleSelect(flag.id)
+      return
+    }
+    if (e.shiftKey && onRangeSelect) {
+      onRangeSelect(flag.id)
       return
     }
     const wasSelected = flag.id === selectedId
@@ -315,6 +322,17 @@ export default function SketchCanvas({
               className={writer && selected && !calibrating ? 'cursor-move' : 'cursor-pointer'}
               onPointerDown={(e) => pressFlag(e, flag)}
             >
+              {selected && (
+                <polygon
+                  data-testid="selection-outline"
+                  points={svgPoints(outline)}
+                  fill="none"
+                  stroke={SELECTION_INK}
+                  strokeWidth="7"
+                  vectorEffect="non-scaling-stroke"
+                  className="pointer-events-none"
+                />
+              )}
               <polygon
                 points={svgPoints(outline)}
                 fill={fillUrl(patterns, fill)}

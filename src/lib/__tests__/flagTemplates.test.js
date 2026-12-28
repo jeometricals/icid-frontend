@@ -1,0 +1,114 @@
+import { describe, it, expect, vi } from 'vitest'
+import { applyTemplate, rangeIds, selectionText } from '../flagTemplates'
+import { inheritsFrom, newFlagValues } from '../flags'
+import { BUILTIN_FLAG_TEMPLATES } from '../../data/flagTemplates'
+
+const [STANDARD, DRIVEWAY, NON_ASS] = BUILTIN_FLAG_TEMPLATES
+const flag = (id, order, page = 'p1', extra = {}) => ({ id, display_order: order, pir_page_id: page, ...extra })
+
+describe('newFlagValues — inheritance (Slice Bulk Measurement A)', () => {
+  const last = {
+    id: 'f1', display_order: 1, shape: 'rectangle', dimensions: { L: 6, W: 4.5 }, sketch_x: 10, sketch_y: 10, rotation: 15,
+    surveyed_mark: 'cross', surveyed_is_assessable: false, surveyed_non_assessable_reason: 'tree_damage',
+    surveyed_thickness: '7in', added_in_field: false, pay_item_id: 'ci-9', defect_codes: ['2', '6A'], is_existing: false,
+    reported_quantity: 40,
+  }
+
+  it('starts blank (the defaults) with nothing saved yet', () => {
+    expect(newFlagValues('rectangle', { x: 1, y: 2 }, [], null)).toEqual({
+      display_order: 1, shape: 'rectangle', dimensions: { L: 5, W: 5 }, sketch_x: 1, sketch_y: 2, rotation: 0,
+      surveyed_mark: 'number_only', surveyed_is_assessable: true, surveyed_thickness: '4in', added_in_field: false,
+    })
+  })
+
+  it("takes the last saved flag's classification, pay item, rotation, defect codes and same-shape dimensions", () => {
+    expect(newFlagValues('rectangle', { x: 100, y: 200 }, [last], last)).toEqual({
+      display_order: 2, shape: 'rectangle', dimensions: { L: 6, W: 4.5 }, sketch_x: 100, sketch_y: 200, rotation: 15,
+      surveyed_mark: 'cross', surveyed_is_assessable: false, surveyed_non_assessable_reason: 'tree_damage',
+      surveyed_thickness: '7in', added_in_field: false, pay_item_id: 'ci-9', defect_codes: ['2', '6A'], is_existing: false,
+    })
+  })
+
+  it("keeps the armed shape's own dimensions when the last flag was another shape", () => {
+    const values = newFlagValues('triangle', { x: 0, y: 0 }, [last], last)
+    expect(values.dimensions).toEqual({ a: 5, b: 5 })
+    expect(values.surveyed_thickness).toBe('7in')
+  })
+
+  it("doesn't send a null pay item (the backend then defaults a non-assessable flag's)", () => {
+    expect(newFlagValues('rectangle', { x: 0, y: 0 }, [], { ...last, pay_item_id: null })).not.toHaveProperty('pay_item_id')
+  })
+
+  it('never inherits from a corner quadrant', () => {
+    const quadrant = { ...last, shape: 'corner_quadrant', dimensions: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 } }
+    expect(inheritsFrom(quadrant)).toBe(false)
+    expect(newFlagValues('corner_quadrant', { x: 0, y: 0 }, [], quadrant).dimensions).toEqual({ H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 })
+    expect(newFlagValues('rectangle', { x: 0, y: 0 }, [], quadrant).surveyed_thickness).toBe('4in')
+  })
+
+  it("doesn't share the inherited objects with the last flag", () => {
+    const values = newFlagValues('rectangle', { x: 0, y: 0 }, [], last)
+    values.dimensions.L = 99
+    values.defect_codes.push('1')
+    expect(last.dimensions.L).toBe(6)
+    expect(last.defect_codes).toEqual(['2', '6A'])
+  })
+})
+
+describe('the built-in templates', () => {
+  it('are the three of the slice, each a whole classification and a 5 x 5 rectangle', () => {
+    expect(BUILTIN_FLAG_TEMPLATES.map(t => t.name)).toEqual(['Standard 5×5×4"', 'Driveway 5×5×7"', 'Non-assessable X'])
+    for (const template of BUILTIN_FLAG_TEMPLATES) {
+      expect(template.patch).toMatchObject({ shape: 'rectangle', dimensions: { L: 5, W: 5 }, defect_codes: [], is_existing: false })
+      expect(template.patch).not.toHaveProperty('pay_item_id')
+    }
+    expect(STANDARD.patch).toMatchObject({ surveyed_thickness: '4in', surveyed_is_assessable: true, surveyed_non_assessable_reason: null })
+    expect(DRIVEWAY.patch).toMatchObject({ surveyed_thickness: '7in', surveyed_is_assessable: true })
+    expect(NON_ASS.patch).toMatchObject({ surveyed_mark: 'cross', surveyed_is_assessable: false, surveyed_non_assessable_reason: 'other' })
+  })
+})
+
+describe('applyTemplate', () => {
+  it('PATCHes each flag in turn with the template, reporting progress', async () => {
+    const update = vi.fn(async (id, body) => ({ id, ...body }))
+    const progress = vi.fn()
+    const { saved, failed } = await applyTemplate([flag('a', 1), flag('b', 2), flag('c', 3)], DRIVEWAY, update, progress)
+    expect(update.mock.calls).toEqual([['a', DRIVEWAY.patch], ['b', DRIVEWAY.patch], ['c', DRIVEWAY.patch]])
+    expect(progress.mock.calls).toEqual([[0, 3], [1, 3], [2, 3]])
+    expect(saved.map(f => f.id)).toEqual(['a', 'b', 'c'])
+    expect(failed).toBeNull()
+  })
+
+  it('stops at the first refusal, keeping what was saved and leaving the rest', async () => {
+    const update = vi.fn(async (id) => {
+      if (id === 'c') throw new Error('Internal server error')
+      return { id }
+    })
+    const targets = ['a', 'b', 'c', 'd', 'e'].map((id, i) => flag(id, i + 1))
+    const { saved, failed } = await applyTemplate(targets, STANDARD, update)
+    expect(update).toHaveBeenCalledTimes(3)
+    expect(saved.map(f => f.id)).toEqual(['a', 'b'])
+    expect(failed).toEqual({ flag: targets[2], message: 'Internal server error' })
+  })
+})
+
+describe('rangeIds', () => {
+  const flags = [flag('a', 1), flag('b', 2), flag('c', 3), flag('d', 4), flag('x', 5, 'p2')]
+
+  it("is the page's flags between the anchor and the clicked one, either way round", () => {
+    expect(rangeIds(flags, 'a', flags[2])).toEqual(['a', 'b', 'c'])
+    expect(rangeIds(flags, 'd', flags[1])).toEqual(['b', 'c', 'd'])
+  })
+
+  it('is the clicked flag alone without an anchor, or with one on another page', () => {
+    expect(rangeIds(flags, null, flags[1])).toEqual(['b'])
+    expect(rangeIds(flags, 'x', flags[1])).toEqual(['b'])
+  })
+})
+
+describe('selectionText', () => {
+  it('counts across pages, saying how many are on this one when there are several pages', () => {
+    expect(selectionText(5, 3, 2)).toBe('5 flags selected (3 on this page)')
+    expect(selectionText(1, 1, 1)).toBe('1 flag selected')
+  })
+})
