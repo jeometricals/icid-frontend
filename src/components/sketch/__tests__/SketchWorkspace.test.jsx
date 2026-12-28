@@ -7,6 +7,7 @@ import SketchWorkspace, {
 import { EMPTY_TEXT } from '../FlagsFallbackList'
 import * as api from '../../../services/api'
 import { MOCK_CONTRACT_ITEMS } from '../../../test/contractItems'
+import { framePlacement } from '../../../lib/cornerQuadrantBoundary'
 
 vi.mock('../../../services/api', () => ({
   listFlags: vi.fn(), getContractItems: vi.fn(), createFlagOnPage: vi.fn(), updateFlag: vi.fn(), deleteFlag: vi.fn(),
@@ -1122,5 +1123,107 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
     flags = row()
     await renderLoaded({ writer: false })
     expect(screen.queryByRole('button', { name: /Apply template/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('SketchWorkspace — corner quadrant refinements', () => {
+  const DIMS = { H: 1, C: 10, R1: 5, R2: 5, A: 0, B: 0 }
+  const cq = (extra = {}) => flag('cq', { display_order: 1, shape: 'corner_quadrant', dimensions: DIMS, sketch_x: 300, sketch_y: 300,
+    surveyed_is_assessable: false, surveyed_non_assessable_reason: 'corner_quadrant', ...extra })
+  const at = (frame) => framePlacement(cq(), 10).toPage(frame)
+  const handle = (key) => screen.getByRole('button', { name: `Drag ${key} of flag #1` })
+
+  it('draws the boundary and the measurements (R1, R2, H and C), and the eye hides and shows them', async () => {
+    flags = [cq()]
+    await renderLoaded()
+    const group = document.querySelector('[data-quadrant-id="cq"]')
+    expect(within(group).getByTestId('cq-boundary')).toBeInTheDocument()
+    const labels = [...group.querySelectorAll('[data-dimension]')].map(g => g.dataset.dimension)
+    expect(labels).toEqual(['R1', 'R2', 'H', 'C'])
+    expect(group).toHaveTextContent('R1 = 5 ft')
+    expect(group).toHaveTextContent('C = 10 ft')
+    // C has a label and no dimension line
+    expect(group.querySelector('[data-dimension="C"] line')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Hide the measurements of flag #1' }))
+    expect(within(group).queryByTestId('cq-measurements')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Show the measurements of flag #1' }))
+    expect(within(group).getByTestId('cq-measurements')).toBeInTheDocument()
+  })
+
+  it('draws A and B lines too when there is a notch (five lines, and C)', async () => {
+    flags = [cq({ dimensions: { H: 2, C: 8, R1: 6, R2: 6, A: 1, B: 1.5 } })]
+    await renderLoaded()
+    const lines = [...document.querySelectorAll('[data-quadrant-id="cq"] [data-dimension]')].map(g => g.dataset.dimension)
+    expect(lines).toEqual(['R1', 'R2', 'H', 'A', 'B', 'C'])
+  })
+
+  it('stripes the flags it claims, keeping their own marks, and not the others', async () => {
+    const inside = at({ x: 1.2, y: 3.8 })
+    flags = [cq(), flag('in', { display_order: 2, dimensions: { L: 2, W: 2 }, sketch_x: inside.x, sketch_y: inside.y,
+      surveyed_mark: 'cross', surveyed_is_assessable: false, surveyed_non_assessable_reason: 'other' }),
+    flag('out', { display_order: 3, sketch_x: 900, sketch_y: 600 })]
+    await renderLoaded()
+    expect(flagShape(2).querySelector('[data-testid="cq-claimed"]')).toBeInTheDocument()
+    // Its cross is drawn over the stripes
+    const children = [...flagShape(2).children]
+    expect(children.indexOf(flagShape(2).querySelector('[data-testid="non-assessable-cross"]')))
+      .toBeGreaterThan(children.indexOf(flagShape(2).querySelector('[data-testid="cq-claimed"]')))
+    expect(flagShape(3).querySelector('[data-testid="cq-claimed"]')).toBeNull()
+  })
+
+  it('shows the handles on the selected quadrant only, to a writer', async () => {
+    flags = [cq()]
+    await renderLoaded()
+    expect(screen.queryByRole('button', { name: 'Drag R1 of flag #1' })).not.toBeInTheDocument()
+    click(flagShape(1), ...Object.values(at({ x: 1, y: 4 })))
+    expect(handle('R1')).toBeInTheDocument()
+    expect(handle('H')).toBeInTheDocument()
+    expect(handle('A and B')).toBeInTheDocument()
+  })
+
+  it('dragging R1 PATCHes R1 and the centre, keeping C; Reset to auto puts the typed measurements back', async () => {
+    flags = [cq()]
+    await renderLoaded()
+    click(flagShape(1), ...Object.values(at({ x: 1, y: 4 })))
+    const target = at({ x: 7, y: 5 })
+    press(handle('R1'), ...Object.values(at({ x: 5, y: 5 })))
+    moveTo(target.x, target.y)
+    release(target.x, target.y)
+    await waitFor(() => expect(api.updateFlag).toHaveBeenCalled())
+    const [id, body] = api.updateFlag.mock.calls[0]
+    expect(id).toBe('cq')
+    expect(body.dimensions).toEqual({ ...DIMS, R1: 7 })
+    expect(body).toHaveProperty('sketch_x')
+    expect(body).toHaveProperty('sketch_y')
+    // The right angle stays where it was
+    const corner = at({ x: 0, y: 5 })
+    const after = framePlacement({ ...cq(), ...body }, 10).toPage({ x: 0, y: 5 })
+    expect(after.x).toBeCloseTo(corner.x, 1)
+    expect(after.y).toBeCloseTo(corner.y, 1)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Reset to auto' }))
+    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledTimes(2))
+    expect(api.updateFlag.mock.calls[1][1]).toEqual({ dimensions: DIMS, sketch_x: 300, sketch_y: 300 })
+    expect(screen.queryByRole('button', { name: 'Reset to auto' })).not.toBeInTheDocument()
+  })
+
+  it("refuses a notch the formula can't take, without saving", async () => {
+    flags = [cq()]
+    await renderLoaded()
+    click(flagShape(1), ...Object.values(at({ x: 1, y: 4 })))
+    const target = at({ x: 5, y: 0 })
+    press(handle('A and B'), ...Object.values(at({ x: 0, y: 5 })))
+    moveTo(target.x, target.y)
+    release(target.x, target.y)
+    expect(await screen.findByText(/Flag #1 can't take that shape: Correction rectangle exceeds/)).toBeInTheDocument()
+    expect(api.updateFlag).not.toHaveBeenCalled()
+  })
+
+  it('a reader sees the overlay but no handles', async () => {
+    flags = [cq()]
+    await renderLoaded({ writer: false })
+    click(flagShape(1), ...Object.values(at({ x: 1, y: 4 })))
+    expect(document.querySelector('[data-quadrant-id="cq"] [data-testid="cq-measurements"]')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Drag R1 of flag #1' })).not.toBeInTheDocument()
   })
 })

@@ -9,6 +9,10 @@ import { thicknessColor } from '../../lib/flags'
 import { captionPlacement } from '../../lib/matchLines'
 import { bearingOf, dwuHandle, dwuLabel, isDwu, normalDegrees } from '../../lib/dwu'
 import { toNativeCoords } from '../../lib/pageGeometry'
+import {
+  SNAP_FT, claimedFlagIds, dragDimensions, framePlacement, handlePoints, isCornerQuadrant, measurementLines,
+  placementAfter, reshapeProblem, snapOutline,
+} from '../../lib/cornerQuadrantBoundary'
 import { areaReasonLabel, segmentTypeLabel } from '../../data/flagEnums'
 
 // How far (page pixels) a pointer must travel on a selected flag before it counts as a drag rather than a click
@@ -104,13 +108,16 @@ export default function SketchCanvas({
   onPlace, onSelect, onMove, onCalibratePoint, onOpenIdr, onImageError, showCorners = false,
   selectedIds = null, bundles = [], selectedBundleId = null, selectedSegmentId = null, drawingCurb = false, curbPoints = [],
   onCurbPoint, onCurbFinish, onToggleSelect, onRangeSelect, onSelectBundle, onSelectSegment, selectedFeatureId = null, onSelectFeature,
-  onChangeFeature, matchLines = [], highlightedLineId = null, onMatchLineClick,
+  onChangeFeature, matchLines = [], highlightedLineId = null, onMatchLineClick, onReshapeQuadrant, onReshapeRefused,
 }) {
   const boxRef = useRef(null)
   const [drag, setDrag] = useState(null) // {id, start, origin, at}: a selected flag being moved
   const [hover, setHover] = useState(null) // where the pointer is while drawing the strip
   // A DWU being moved or turned: {id, mode ('move' | 'rotate'), start, origin, at, bearing, from, rotation}
   const [dwuDrag, setDwuDrag] = useState(null)
+  // A corner quadrant's handle being dragged: {id, handle, flag (as it was), dimensions (as the pointer has them)}
+  const [cqDrag, setCqDrag] = useState(null)
+  const [hiddenMeasures, setHiddenMeasures] = useState([]) // corner quadrants whose measurement overlay is hidden
   const tinted = new Set(tintedIds)
   const chosen = new Set(selectedIds ?? (selectedId ? [selectedId] : []))
   const drawingLine = drawingStrip || drawingCurb
@@ -142,6 +149,26 @@ export default function SketchCanvas({
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [dwuDrag])
+
+  // Esc puts a reshaped corner quadrant back as it was
+  useEffect(() => {
+    if (!cqDrag) return undefined
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setCqDrag(null)
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [cqDrag])
+
+  // A press on one of a selected corner quadrant's handles: starts reshaping it
+  const pressHandle = (e, flag, handle) => {
+    e.stopPropagation()
+    if (e.button !== undefined && e.button !== 0) return
+    setCqDrag({ id: flag.id, handle, flag, dimensions: flag.dimensions })
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+  }
 
   // A press on a DWU (mode 'move') or on its rotation handle ('rotate'): selects it, and for a writer starts the drag
   const pressDwu = (e, feature, mode) => {
@@ -189,6 +216,11 @@ export default function SketchCanvas({
 
   const movePointer = (e) => {
     if (drawingLine) setHover(native(e))
+    if (cqDrag) {
+      const point = framePlacement(cqDrag.flag, scale).toFrame(native(e))
+      setCqDrag(current => current && { ...current, dimensions: dragDimensions(current.flag.dimensions, current.handle, point) })
+      return
+    }
     if (dwuDrag) {
       const point = native(e)
       setDwuDrag(current => current && (current.mode === 'move'
@@ -205,6 +237,15 @@ export default function SketchCanvas({
   }
 
   const release = () => {
+    if (cqDrag) {
+      const { id, flag, dimensions } = cqDrag
+      setCqDrag(null)
+      if (JSON.stringify(dimensions) === JSON.stringify(flag.dimensions)) return
+      const problem = reshapeProblem(dimensions)
+      if (problem) onReshapeRefused?.(`Flag #${flag.display_order} can't take that shape: ${problem}`)
+      else onReshapeQuadrant?.(id, { dimensions, ...placementAfter(flag, scale, dimensions) })
+      return
+    }
     if (dwuDrag) {
       const { id, mode, origin, at, from, rotation } = dwuDrag
       setDwuDrag(null)
@@ -231,10 +272,21 @@ export default function SketchCanvas({
   // This page's flags as drawn: a dragged one at the pointer, and none that can't be drawn (no scale, no place)
   const drawn = flags
     .map(flag => {
-      const moved = drag?.id === flag.id ? { ...flag, sketch_x: drag.at.x, sketch_y: drag.at.y } : flag
+      let moved = drag?.id === flag.id ? { ...flag, sketch_x: drag.at.x, sketch_y: drag.at.y } : flag
+      // A corner quadrant being reshaped: its new shape, its right angle where it was
+      if (cqDrag?.id === flag.id) {
+        moved = { ...flag, dimensions: cqDrag.dimensions, ...placementAfter(cqDrag.flag, scale, cqDrag.dimensions) }
+      }
       return { flag: moved, outline: flagOutline(moved, scale) }
     })
     .filter(({ outline }) => outline.length > 0)
+  // Corner quadrants (Slice Corner Quadrant Refinements): the flags each claims (striped), and its outline as drawn, its
+  // corners snapped onto the neighbours' edges they nearly touch
+  const quadrants = drawn.filter(({ flag }) => isCornerQuadrant(flag))
+  const claimed = new Set(quadrants.flatMap(({ flag }) => claimedFlagIds(flag, drawn.map(item => item.flag), scale)))
+  const others = drawn.filter(({ flag }) => !isCornerQuadrant(flag)).map(({ outline }) => outline)
+  const snapped = new Map(quadrants.map(({ flag, outline }) => [flag.id, snapOutline(outline, others, SNAP_FT * scale)]))
+  const crisp = (flag) => (isCornerQuadrant(flag) || claimed.has(flag.id) ? 'crispEdges' : undefined)
   const [first, second] = calibratePoints
 
   return (
@@ -247,7 +299,7 @@ export default function SketchCanvas({
         onPointerDown={pressPage}
         onPointerMove={movePointer}
         onPointerUp={release}
-        onPointerCancel={() => { setDrag(null); setDwuDrag(null) }}
+        onPointerCancel={() => { setDrag(null); setDwuDrag(null); setCqDrag(null) }}
         onDoubleClick={() => {
           if (drawingStrip) onStripFinish?.()
           else if (drawingCurb) onCurbFinish?.()
@@ -303,7 +355,8 @@ export default function SketchCanvas({
           })}
         </g>
 
-        {drawn.map(({ flag, outline }) => {
+        {drawn.map(({ flag, outline: own }) => {
+          const outline = snapped.get(flag.id) ?? own
           const selected = chosen.has(flag.id)
           const color = thicknessColor(flag.surveyed_thickness)
           const box = boundsOf(outline)
@@ -337,11 +390,21 @@ export default function SketchCanvas({
                 points={svgPoints(outline)}
                 fill={fillUrl(patterns, fill)}
                 fillOpacity={selected ? 0.75 : 0.55}
+                shapeRendering={crisp(flag)}
                 stroke={color}
                 strokeWidth={selected ? 3 : 1.5}
                 strokeDasharray={selected ? '6 3' : undefined}
                 vectorEffect="non-scaling-stroke"
               />
+              {claimed.has(flag.id) && (
+                <polygon
+                  data-testid="cq-claimed"
+                  points={svgPoints(outline)}
+                  fill={`url(#${patterns}-cq-claim)`}
+                  stroke="none"
+                  className="pointer-events-none"
+                />
+              )}
               {tinted.has(flag.id) && (
                 <polygon
                   points={svgPoints(outline)}
@@ -518,6 +581,89 @@ export default function SketchCanvas({
               {run.label}
             </text>
           ))}
+        </g>
+
+        <g data-testid="corner-quadrants" className="select-none">
+          {quadrants.map(({ flag }) => {
+            const outline = snapped.get(flag.id)
+            const place = framePlacement(flag, scale)
+            const toPage = place.toPage
+            const offset = (text * 1.1) / scale
+            const { lines, c } = measurementLines(flag.dimensions, offset)
+            const shown = !hiddenMeasures.includes(flag.id)
+            const size = text * 0.7
+            const tick = text * 0.3
+            const handles = writer && onReshapeQuadrant && flag.id === selectedId && !calibrating && !drawingLine
+              ? handlePoints(flag.dimensions) : null
+            const eye = toPage({ x: -2 * offset, y: flag.dimensions.R2 + 2 * offset })
+            const pill = (label, at) => {
+              const width = label.length * size * 0.58 + size * 0.6
+              return (
+                <>
+                  <rect x={at.x - width / 2} y={at.y - size * 0.7} width={width} height={size * 1.4} rx={size * 0.7}
+                    fill="#ffffff" fillOpacity="0.9" />
+                  <text x={at.x} y={at.y} textAnchor="middle" dominantBaseline="central" fontSize={size}
+                    fontWeight="500" fill="#111827">{label}</text>
+                </>
+              )
+            }
+            return (
+              <g key={flag.id} data-quadrant-id={flag.id}>
+                <polygon data-testid="cq-boundary" points={svgPoints(outline)} fill="none" stroke={NON_ASSESSABLE_INK}
+                  strokeWidth="1.5" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" className="pointer-events-none" />
+                {shown && (
+                  <g data-testid="cq-measurements" className="pointer-events-none">
+                    {lines.map(({ key, from, to, label }) => {
+                      const a = toPage(from)
+                      const b = toPage(to)
+                      const length = Math.hypot(b.x - a.x, b.y - a.y) || 1
+                      const [nx, ny] = [-(b.y - a.y) / length * tick, (b.x - a.x) / length * tick]
+                      return (
+                        <g key={key} data-dimension={key}>
+                          <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={NON_ASSESSABLE_INK} strokeWidth="1"
+                            vectorEffect="non-scaling-stroke" />
+                          {[a, b].map((end, i) => (
+                            <line key={i} x1={end.x - nx} y1={end.y - ny} x2={end.x + nx} y2={end.y + ny}
+                              stroke={NON_ASSESSABLE_INK} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                          ))}
+                          {pill(label, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })}
+                        </g>
+                      )
+                    })}
+                    <g data-dimension="C">{pill(c.label, toPage(c.at))}</g>
+                  </g>
+                )}
+                <g
+                  role="button"
+                  aria-label={`${shown ? 'Hide' : 'Show'} the measurements of flag #${flag.display_order}`}
+                  aria-pressed={!shown}
+                  className="cursor-pointer"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setHiddenMeasures(current => (current.includes(flag.id)
+                    ? current.filter(id => id !== flag.id) : [...current, flag.id]))}
+                >
+                  <circle cx={eye.x} cy={eye.y} r={size * 0.9} fill="#ffffff" stroke="#6b7280" strokeWidth="1"
+                    vectorEffect="non-scaling-stroke" />
+                  <ellipse cx={eye.x} cy={eye.y} rx={size * 0.55} ry={size * 0.32} fill="none" stroke="#374151"
+                    strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
+                  <circle cx={eye.x} cy={eye.y} r={size * 0.15} fill="#374151" />
+                  {!shown && (
+                    <line x1={eye.x - size * 0.6} y1={eye.y + size * 0.6} x2={eye.x + size * 0.6} y2={eye.y - size * 0.6}
+                      stroke="#374151" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                  )}
+                </g>
+                {handles && Object.entries(handles).map(([key, at]) => {
+                  const point = toPage(at)
+                  return (
+                    <circle key={key} role="button" aria-label={`Drag ${key === 'AB' ? 'A and B' : key} of flag #${flag.display_order}`}
+                      data-handle={key} cx={point.x} cy={point.y} r={size * 0.55} fill="#ffffff" stroke={NON_ASSESSABLE_INK}
+                      strokeWidth="2" vectorEffect="non-scaling-stroke" className="cursor-grab"
+                      onPointerDown={(e) => pressHandle(e, flag, key)} />
+                  )
+                })}
+              </g>
+            )
+          })}
         </g>
 
         <g data-testid="claim-badges" className="select-none">
