@@ -2,9 +2,10 @@
 // measurement overlay's lines, and the handles that reshape it. Its frame is lib/cornerQuadrant.js's (feet, x right,
 // y down): the right angle (the inner corner) at (0, R2), leg R1 along the bottom to (R1, R2), leg R2 up to (0, 0), the
 // arc of height H out of the hypotenuse, the A x B notch at the right angle. Only R1, R2, H, A and B are distances on
-// the sketch; C is a factor of the area formula and is never drawn or changed here.
+// the sketch; C is a factor of the area formula and is never drawn. A C that is auto (D1, the legs' hypotenuse) follows
+// R1 and R2 when a handle changes them; a C the inspector typed is never changed here.
 
-import { cornerQuadrant, cornerQuadrantOutline } from './cornerQuadrant'
+import { autoChord, cornerQuadrant, cornerQuadrantOutline, isAutoChord } from './cornerQuadrant'
 import { boundsOf, flagOutline } from './flagGeometry'
 import { overlapArea } from './stripGeometry'
 
@@ -101,7 +102,8 @@ export function handlePoints(dimensions) {
 /**
  * The dimensions after a handle is dragged to a frame point (the frame of the dimensions before the drag, whose right
  * angle stays put): R1 or R2 the leg's new length, H the arc's new height (kept to 0.01-0.50 of C, the formula's range),
- * AB the notch's corner (A and B 0 or more, within the legs). C and the dimensions the handle doesn't name pass through.
+ * AB the notch's corner (A and B 0 or more, within the legs). The dimensions the handle doesn't name pass through, and so
+ * does C, unless it is auto (isAutoChord) and R1 or R2 changed: then it is the new legs' hypotenuse.
  * Each to two places, the lengths at least 0.01.
  */
 export function dragDimensions(dimensions, handle, point) {
@@ -117,6 +119,7 @@ export function dragDimensions(dimensions, handle, point) {
     next.A = round2(Math.min(Math.max(point.x, 0), dimensions.R1))
     next.B = round2(Math.min(Math.max(R2 - point.y, 0), R2))
   }
+  if ((handle === 'R1' || handle === 'R2') && isAutoChord(dimensions)) next.C = autoChord(next.R1, next.R2)
   return next
 }
 

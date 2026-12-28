@@ -140,3 +140,13 @@ describe('measurementLines', () => {
     expect(measurementLines(PLACEHOLDER, 1).lines.map(line => line.key)).toEqual(['R1', 'R2', 'H'])
   })
 })
+
+describe('auto C under a drag (D1)', () => {
+  it('follows R1 and R2 when it is auto, and stays when it was typed', () => {
+    const auto = { H: 2, C: 8.49, R1: 6, R2: 6, A: 0, B: 0 }
+    expect(dragDimensions(auto, 'R1', { x: 8, y: 6 })).toEqual({ ...auto, R1: 8, C: 10 })
+    expect(dragDimensions(auto, 'H', handlePoints({ ...auto, H: 3 }).H).C).toBe(8.49)
+    const typed = { ...auto, C: 9 }
+    expect(dragDimensions(typed, 'R1', { x: 8, y: 6 })).toEqual({ ...typed, R1: 8 })
+  })
+})

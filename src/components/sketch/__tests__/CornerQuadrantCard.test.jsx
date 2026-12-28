@@ -95,3 +95,37 @@ describe('CornerQuadrantCard (Slice Y5)', () => {
     expect(screen.getByTestId('corner-quadrant-area')).toHaveTextContent('129.87 sq ft')
   })
 })
+
+describe('CornerQuadrantCard — auto C (D1)', () => {
+  const AUTO = { H: '2', C: '8.49', R1: '6', R2: '6', A: '0', B: '0', autoC: true }
+  const c = () => screen.getByLabelText('C (chord)')
+
+  it('shows an auto C in grey, worked out again as R1 or R2 is typed', () => {
+    render(<Holder start={AUTO} />)
+    expect(c()).toHaveClass('text-gray-400')
+    expect(screen.getByTestId('cq-c-state')).toHaveTextContent('Auto: √(R1² + R2²)')
+    expect(screen.queryByRole('button', { name: 'Set C back to auto' })).not.toBeInTheDocument()
+    type('R1 (leg 1)', '8')
+    expect(c()).toHaveValue('10') // √(8² + 6²)
+    type('R2 (leg 2)', '15')
+    expect(c()).toHaveValue('17') // √(8² + 15²)
+  })
+
+  it('typing C makes it the inspector\'s (black), kept when the legs change; ↻ puts it back on auto', () => {
+    render(<Holder start={AUTO} />)
+    type('C (chord)', '9')
+    expect(c()).toHaveClass('text-gray-900')
+    expect(screen.getByTestId('cq-c-state')).toHaveTextContent('Typed')
+    type('R1 (leg 1)', '8')
+    expect(c()).toHaveValue('9')
+    fireEvent.click(screen.getByRole('button', { name: 'Set C back to auto' }))
+    expect(c()).toHaveValue('10')
+    expect(c()).toHaveClass('text-gray-400')
+  })
+
+  it('leaves C as it is while a leg is not a length yet', () => {
+    render(<Holder start={AUTO} />)
+    type('R1 (leg 1)', '')
+    expect(c()).toHaveValue('8.49')
+  })
+})

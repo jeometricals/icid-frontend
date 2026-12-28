@@ -6,7 +6,7 @@ import { degreesToRadians, formatArea, polygonArea, radiansToDegrees } from '../
 import {
   FLAG_MARKS, FLAG_NON_ASSESSABLE_REASONS, FLAG_SHAPES, FLAG_THICKNESSES, shapeLabel,
 } from '../../data/flagEnums'
-import { CORNER_QUADRANT_FIELDS, checkCornerQuadrant } from '../../lib/cornerQuadrant'
+import { CORNER_QUADRANT_FIELDS, checkCornerQuadrant, isAutoChord } from '../../lib/cornerQuadrant'
 import ContractItemPicker from '../ContractItemPicker'
 import CornerQuadrantCard from './CornerQuadrantCard'
 import { shortDate } from '../../lib/shortDate'
@@ -35,6 +35,10 @@ const text = (value) => (value === null || value === undefined ? '' : String(Num
 function typedDimensions(shape, dimensions) {
   if (shape === 'polygon') return { vertices: dimensions.vertices.map(({ x, y }) => ({ x: text(x), y: text(y) })) }
   if (shape === 'arc') return { r: text(dimensions.r), theta: text(radiansToDegrees(dimensions.theta)) }
+  // A corner quadrant's C is auto (worked out from R1 and R2) or the inspector's own (D1)
+  if (shape === 'corner_quadrant') {
+    return { ...Object.fromEntries(DIMENSION_FIELDS[shape].map(([key]) => [key, text(dimensions[key])])), autoC: isAutoChord(dimensions) }
+  }
   return Object.fromEntries(DIMENSION_FIELDS[shape].map(([key]) => [key, text(dimensions[key])]))
 }
 

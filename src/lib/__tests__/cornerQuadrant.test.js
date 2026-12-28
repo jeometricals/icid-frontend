@@ -82,3 +82,14 @@ describe('the corner-quadrant outline (Slice Y5)', () => {
     expect(cornerQuadrantOutline({ ...OE, A: 0, B: 0 }).slice(0, 3)).toEqual([{ x: 0, y: 0 }, { x: 0, y: 12 }, { x: 12.58, y: 12 }])
   })
 })
+
+describe('autoChord and isAutoChord (D1)', () => {
+  it('is the legs\' hypotenuse to the cent, and a C equal to it counts as auto', async () => {
+    const { autoChord, isAutoChord } = await import('../cornerQuadrant')
+    expect(autoChord(6, 6)).toBe(8.49)
+    expect(autoChord('8', '6')).toBe(10)
+    expect(autoChord(0, 6)).toBeNull()
+    expect(isAutoChord({ C: 8.49, R1: 6, R2: 6 })).toBe(true)
+    expect(isAutoChord({ C: 8, R1: 6, R2: 6 })).toBe(false)
+  })
+})
