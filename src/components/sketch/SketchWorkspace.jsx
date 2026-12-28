@@ -126,6 +126,10 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * load. Shift-click adds a range of the page's flags (by display order) to the selection, Esc clears it (after any armed
  * shape), and the selection stays across pages. A writer's toolbar counts it and offers "Apply template" (TemplateMenu:
  * one PATCH per flag, in page then display order, stopping at the first refusal); the selection stays afterwards.
+ * Corner quadrants (Slice Corner Quadrant Refinements; SketchCanvas): drawn with a dashed boundary, their R1, R2, H, A
+ * and B as dimension lines and C as a label (an eye hides them), the flags they claim striped. A writer drags a
+ * selected one's handles to reshape it (saved at once, C unchanged); "Reset to auto" over its panel puts back the
+ * measurements it had before its first drag (until new ones are typed).
  * Props: pir (id, project_id), pages, writer, stripWriter, bundleWriter (an OE, an RE or an admin: bundles),
  * onPageSaved(page) (a scale calibrated), onRotate(page), onSetScale(page), pageBusy (a page action under way),
  * onImageError, initialFlagId (?flag=), initialPageNumber (?page=), onPageVisible(pageNumber), onOpenIdr(flag).
@@ -173,7 +177,10 @@ export default function SketchWorkspace({
   const [anchorId, setAnchorId] = useState(initialFlagId)
   const [pageInView, setPageInView] = useState(initialPageNumber)
   const [templateProgress, setTemplateProgress] = useState(null)
-  const [templateRound, setTemplateRound] = useState(0) // bumped after a template is applied: the panel reads afresh
+  const [templateRound, setTemplateRound] = useState(0) // bumped after a template or a reshape: the panel reads afresh
+  // Corner quadrants reshaped on the sketch (Slice Corner Quadrant Refinements): each one's shape before its first drag,
+  // which "Reset to auto" puts back, by flag id
+  const [reshaped, setReshaped] = useState({})
 
   const blocks = useRef({}) // each page's block, by page number
   const toolbarRef = useRef(null)
@@ -423,6 +430,11 @@ export default function SketchWorkspace({
   const replaceFlag = (saved) => setFlags(current => current.map(flag => (flag.id === saved.id ? saved : flag)))
   // A flag saved in its panel (or created): replaced in the list, and the one the next new flag inherits from
   const savedFlag = (saved) => {
+    // Dimensions typed in the panel are the quadrant's own again: nothing to reset to
+    const before = flags.find(flag => flag.id === saved.id)
+    if (reshaped[saved.id] && JSON.stringify(before?.dimensions) !== JSON.stringify(saved.dimensions)) {
+      setReshaped(({ [saved.id]: _, ...rest }) => rest)
+    }
     replaceFlag(saved)
     if (inheritsFrom(saved)) setLastSaved(saved)
   }
@@ -551,6 +563,38 @@ export default function SketchWorkspace({
     } catch (err) {
       replaceFlag(before)
       setActionError(`Couldn't move flag #${before.display_order}: ${err.message}`)
+    }
+  }
+
+  // A corner quadrant reshaped by a handle: shown at once, saved (its dimensions and its centre, C as it was), put back
+  // when refused; its shape before the first drag is kept for "Reset to auto"
+  const reshapeQuadrant = async (id, changes) => {
+    const before = flags.find(flag => flag.id === id)
+    if (!before) return
+    setActionError(null)
+    replaceFlag({ ...before, ...changes })
+    try {
+      replaceFlag(await updateFlag(id, changes))
+      setReshaped(current => (current[id] ? current : {
+        ...current, [id]: { dimensions: before.dimensions, sketch_x: before.sketch_x, sketch_y: before.sketch_y },
+      }))
+      setTemplateRound(round => round + 1)
+    } catch (err) {
+      replaceFlag(before)
+      setActionError(`Couldn't reshape flag #${before.display_order}: ${err.message}`)
+    }
+  }
+  const resetQuadrant = async (flag) => {
+    const original = reshaped[flag.id]
+    if (!original) return
+    setActionError(null)
+    try {
+      replaceFlag(await updateFlag(flag.id, original))
+      setReshaped(({ [flag.id]: _, ...rest }) => rest)
+      setTemplateRound(round => round + 1)
+      setToast(`Flag #${flag.display_order} is back to its typed measurements.`)
+    } catch (err) {
+      setActionError(`Couldn't reset flag #${flag.display_order}: ${err.message}`)
     }
   }
 
@@ -766,6 +810,8 @@ export default function SketchWorkspace({
                   onPlace={(point) => place(page, point)}
                   onSelect={setSelectedId}
                   onMove={move}
+                  onReshapeQuadrant={writer ? reshapeQuadrant : undefined}
+                  onReshapeRefused={setActionError}
                   onCalibratePoint={(point) => setCalibratePoints(current => (current.length < 2 ? [...current, point] : current))}
                   strip={strip}
                   stripShown={!hiddenStrips.includes(pageId)}
@@ -841,6 +887,14 @@ export default function SketchWorkspace({
                         className="font-medium underline">Open bundle</button>
                     </>
                   ) : BUNDLE_LINE_READER}
+                </p>
+              )}
+              {reshaped[selected.id] && writer && (
+                <p className="mb-3 rounded-md bg-amber-50 px-2 py-1.5 text-sm text-amber-900" data-testid="cq-reshaped-line">
+                  Reshaped on the sketch.{' '}
+                  <button type="button" onClick={() => resetQuadrant(selected)} className="font-medium underline">
+                    Reset to auto
+                  </button>
                 </p>
               )}
               <FlagPanel
