@@ -1,4 +1,4 @@
-// Measurement bundles (Slices Y3b-2, Y4a): several flags of one page, of one classification, sharing edges in one
+// Measurement bundles (Slices Y3b-2, Y4a): several flags of one page, of one pay item and thickness, sharing edges in one
 // chain, measured as one outline of 1 to 3 rectangles. The checks mirror the backend's bundle route (its 400 messages
 // and order) so the modal can refuse what the server would; the edge test is a port of the backend's
 // api/services/construction_slabs.py (`abut`, within SLAB_TOLERANCE_FT).
@@ -50,10 +50,26 @@ export function unconnected(flags, scale) {
   return flags.filter((_, index) => !reached.has(index))
 }
 
-/** A flag's classification, as a bundle's members share it: thickness, assessment and pay item. */
-export const classificationKey = (flag) => `${flag.surveyed_thickness}|${flag.surveyed_is_assessable}|${flag.pay_item_id ?? ''}`
+// What a bundle's members share, as the refusal names each: assessable and non-assessable flags bundle together
+const SHARED = [['pay item', flag => flag.pay_item_id ?? ''], ['thickness', flag => flag.surveyed_thickness]]
 
 const flagName = (flag) => `Flag ${flag.display_order}`
+const flagNames = (flags) => `Flag${flags.length === 1 ? '' : 's'} ${flags.map(flag => flag.display_order).sort((a, b) => a - b).join(', ')}`
+
+/**
+ * What keeps flags from sharing a bundle's pay item and thickness, as the backend's classification_problem says it: for
+ * each, the flags that differ from the one most of them have (from the first flag's on a tie); null when they share both.
+ */
+export function classificationProblem(flags) {
+  const found = SHARED.flatMap(([name, read]) => {
+    const values = flags.map(read)
+    const count = (value) => values.filter(other => other === value).length
+    const common = values.reduce((best, value) => (count(value) > count(best) ? value : best), values[0])
+    const odd = flags.filter((_, index) => values[index] !== common)
+    return odd.length ? [`${name} differs on ${flagNames(odd)} (from ${flagName(flags[values.indexOf(common)])})`] : []
+  })
+  return found.length ? `Can't bundle: ${found.join('; ')}` : null
+}
 
 /**
  * Why flags can't be bundled, as the backend's route says it, in its order; null when they can.
@@ -67,10 +83,8 @@ export function bundleProblem(flags, scale) {
     if (flag.bundled) return `${flagName(flag)} is already in a bundle`
     if (flagOutline(flag, scale).length === 0) return `${flagName(flag)} has no place on the page`
   }
-  const odd = flags.filter(flag => classificationKey(flag) !== classificationKey(flags[0]))
-  if (odd.length) {
-    return `The flags differ in thickness, assessment or pay item: ${odd.map(flagName).join(', ')} differ from ${flagName(flags[0])}`
-  }
+  const differs = classificationProblem(flags)
+  if (differs) return differs
   const apart = unconnected(flags, scale)
   if (apart.length) return `${apart.map(flagName).join(', ')} ${apart.length === 1 ? "doesn't" : "don't"} abut the rest`
   return null

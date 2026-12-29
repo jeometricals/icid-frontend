@@ -13,6 +13,15 @@ const sf = (value) => `${Number(value).toFixed(2)} SF`
 const letter = (index) => String.fromCharCode(65 + index)
 const words = (type) => (type === 'subtract_feature' ? 'Subtracted feature' : 'Non-assessable area')
 
+// A bundle's assessment in words, read off its flags (they needn't agree); off the bundle when none of them is known
+function assessmentOf(bundle, flags) {
+  const ids = new Set(bundle.members.map(member => member.flag_id))
+  const members = flags.filter(flag => ids.has(flag.id))
+  const assessable = members.filter(flag => flag.surveyed_is_assessable).length
+  if (assessable > 0 && assessable < members.length) return `${assessable} assessable, ${members.length - assessable} not`
+  return (members.length ? assessable > 0 : bundle.surveyed_is_assessable) ? 'assessable' : 'not assessable'
+}
+
 /**
  * A bundle's panel (Slice Y4a), for an OE or RE on the project, or an admin: its number (M1, the workspace's),
  * outline (each rectangle) and outer area, its deductions (each with the flag it came from), its members with their
@@ -44,6 +53,7 @@ export default function BundlePanel({ measurementId, number, flags, onChanged, o
 
   const flagNumber = (id) => flags.find(flag => flag.id === id)?.display_order ?? '?'
   const rectangles = bundle.outer_dimensions?.rectangles ?? []
+  const assessment = assessmentOf(bundle, flags)
 
   const save = async (data) => {
     setBusy(true)
@@ -80,7 +90,7 @@ export default function BundlePanel({ measurementId, number, flags, onChanged, o
         <h3 className="text-base font-semibold text-gray-900">Bundle M{number}</h3>
         <p className="text-xs text-gray-600">
           {bundle.members.length} flags · {bundle.surveyed_thickness === '7in' ? '7"' : '4"'}
-          {bundle.surveyed_is_assessable ? ', assessable' : ', not assessable'}
+          {`, ${assessment}`}
           {bundle.created_by_name ? ` · formed by ${bundle.created_by_name}` : ''} {shortDate(bundle.created_at)}
         </p>
         {bundle.frozen && (

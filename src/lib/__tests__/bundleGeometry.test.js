@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  abut, bundleNumbers, bundleProblem, classificationKey, outerArea, rectanglesProblem, unconnected,
+  abut, bundleNumbers, bundleProblem, classificationProblem, outerArea, rectanglesProblem, unconnected,
 } from '../bundleGeometry'
 import { isLinearFoot, mostUsedLfItem } from '../segmentItems'
 
@@ -35,14 +35,22 @@ describe('bundle geometry (Slice Y4a, the backend route mirrored)', () => {
     expect(bundleProblem([A, { ...B, bundled: true }], SCALE)).toBe('Flag 2 is already in a bundle')
     expect(bundleProblem([A, { ...B, sketch_x: null }], SCALE)).toBe('Flag 2 has no place on the page')
     expect(bundleProblem([A, { ...B, surveyed_thickness: '7in' }], SCALE))
-      .toBe('The flags differ in thickness, assessment or pay item: Flag 2 differ from Flag 1')
+      .toBe("Can't bundle: thickness differs on Flag 2 (from Flag 1)")
     expect(bundleProblem([A, C], SCALE)).toBe("Flag 3 doesn't abut the rest")
     expect(bundleProblem([A, B, C], SCALE)).toBeNull()
   })
 
-  it('a classification is thickness, assessment and pay item', () => {
-    expect(classificationKey(A)).toBe('4in|true|')
-    expect(classificationKey({ ...A, pay_item_id: 'ci' })).not.toBe(classificationKey(A))
+  it('assessable and non-assessable flags bundle together', () => {
+    expect(bundleProblem([A, { ...B, surveyed_is_assessable: false }, C], SCALE)).toBeNull()
+  })
+
+  it('says which of pay item and thickness differs, and on which flags, against what most of them have', () => {
+    expect(classificationProblem([A, B, C])).toBeNull()
+    expect(classificationProblem([{ ...A, pay_item_id: 'ci' }, B, C])).toBe("Can't bundle: pay item differs on Flag 1 (from Flag 2)")
+    expect(classificationProblem([A, { ...C, pay_item_id: 'ci' }, { ...B, pay_item_id: 'cj' }, flag(4, 250)]))
+      .toBe("Can't bundle: pay item differs on Flags 2, 3 (from Flag 1)")
+    expect(classificationProblem([A, { ...B, pay_item_id: 'ci' }, { ...C, surveyed_thickness: '7in' }]))
+      .toBe("Can't bundle: pay item differs on Flag 2 (from Flag 1); thickness differs on Flag 3 (from Flag 1)")
   })
 
   it('an outline is 1 to 3 rectangles, each above 0; its area each to the cent, summed', () => {
