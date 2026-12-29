@@ -1,6 +1,6 @@
 import { apiFetch } from './apiClient'
 
-// Measurement bundles (Slices Y3b-2, Y4a): several abutting flags of one classification measured as one outline (1 to
+// Measurement bundles (Slices Y3b-2, Y4a): several abutting flags of one pay item and thickness measured as one outline (1 to
 // 3 rectangles the OE measured). A measurement is {measurement_id, pir_id, property_id, project_id, outer_shape,
 // outer_dimensions ({rectangles: [{L, W}]}), outer_area, deductions ([{type, area_sf, source_flag_id, source_area_id |
 // source_feature_id}]), needs_remeasure, pay_item_id, surveyed_thickness, surveyed_is_assessable, bundled, frozen (a

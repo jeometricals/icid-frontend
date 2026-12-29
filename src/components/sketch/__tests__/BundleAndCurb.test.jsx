@@ -91,6 +91,17 @@ describe('BundlePanel (Slice Y4a)', () => {
     expect(screen.queryByRole('button', { name: 'Mark re-measured' })).not.toBeInTheDocument()
   })
 
+  it.each([
+    [[true, false], '1 assessable, 1 not'],
+    [[true, true], ', assessable'],
+    [[false, false], 'not assessable'],
+  ])("says its flags' assessment, mixed or not (%j)", async (assessable, words) => {
+    api.getMeasurement.mockResolvedValue(bundle())
+    const flags = [A, B].map((flag, i) => ({ ...flag, surveyed_is_assessable: assessable[i] }))
+    render(<BundlePanel measurementId="m1" number={1} flags={flags} onChanged={vi.fn()} onUnbundled={vi.fn()} />)
+    expect(await screen.findByText(/formed by Reza Mousavian/)).toHaveTextContent(words)
+  })
+
   it('saves a new outline', async () => {
     api.getMeasurement.mockResolvedValue(bundle())
     api.updateMeasurement.mockResolvedValue(bundle({ outer_area: 60, outer_dimensions: { rectangles: [{ L: 12, W: 5 }] } }))
