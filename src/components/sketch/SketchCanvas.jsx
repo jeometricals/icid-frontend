@@ -1,22 +1,30 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import RotatedPage from './RotatedPage'
 import FeatureGlyph from './FeatureGlyph'
-import SketchLegend from './SketchLegend'
 import SketchPatterns, { FLAG_NUMBER_COLOR, NON_ASSESSABLE_INK, fillUrl } from './SketchPatterns'
 import { boundsOf, centreOf, flagOutline, svgPoints } from '../../lib/flagGeometry'
 import { crossedOut, flagFill, labelSize, labelledAreas, thicknessRuns } from '../../lib/flagGroups'
-import { thicknessColor } from '../../lib/flags'
+import { awaitsConfirmation, classificationColor } from '../../lib/classification'
+import { isCover } from '../../lib/covers'
+import { MIN_ARROW_SCREEN_PX, arrowLabel, cornersOf, snapDistance, snapToCorner } from '../../lib/measureArrows'
 import { captionPlacement } from '../../lib/matchLines'
 import { bearingOf, dwuHandle, dwuLabel, isDwu, normalDegrees } from '../../lib/dwu'
-import { toNativeCoords } from '../../lib/pageGeometry'
+import { rotatedSize, toNativeCoords } from '../../lib/pageGeometry'
+import { overlapArea } from '../../lib/stripGeometry'
 import {
   SNAP_FT, claimedFlagIds, dragDimensions, framePlacement, handlePoints, isCornerQuadrant, measurementLines,
   placementAfter, reshapeProblem, snapOutline,
 } from '../../lib/cornerQuadrantBoundary'
-import { areaReasonLabel, segmentTypeLabel } from '../../data/flagEnums'
+import { areaReasonLabel, featureTypeLabel, segmentTypeLabel } from '../../data/flagEnums'
 
-// How far (page pixels) a pointer must travel on a selected flag before it counts as a drag rather than a click
-const DRAG_THRESHOLD = 1
+// How far (screen pixels, at any zoom) a pointer must travel before a press counts as a drag rather than a click
+export const DRAG_SCREEN_PX = 4
+// The smallest a handle is drawn (its radius, screen pixels), so it can be grabbed on a page zoomed out
+export const MIN_HANDLE_PX = 7
+// Two clicks closer than this (screen pixels) are one point of a line being drawn
+const SAME_POINT_SCREEN_PX = 3
+// The Measure tool's ink
+export const MEASURE_INK = '#be123c'
 
 // How a curb run is stroked, by its segment type (screen pixels: the strokes don't scale with the page)
 export const SEGMENT_STYLES = {
@@ -54,24 +62,29 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  * pixels (viewBox 0 0 width height), turned with it, so a flag's stored place (sketch_x / sketch_y) is right at every
  * rotation. Drawn as the DOT Construction Report draws it, bottom to top:
  * - segments (curb runs), each a polyline stroked by its type (SEGMENT_STYLES);
- * - flags: each its outline (lib/flagGeometry.js) stroked in its thickness's colour and filled by lib/flagGroups.js
- *   `flagFill` (light-blue stipple, white, tan hatch, light grey for an existing flag; SketchPatterns), with a cross
- *   when it isn't assessable (`crossedOut`: not on a corner quadrant or an existing flag, pilot sweep #3); the
- *   selected one heavier and dashed;
+ * - flags: each its outline (lib/flagGeometry.js) stroked and filled by its classification (lib/classification.js,
+ *   lib/flagGroups.js `flagFill`; SketchPatterns), with a cross in office mode when it isn't assessable (`crossedOut`);
+ *   the selected one heavier and dashed; one added in the field and not confirmed yet in a dotted outline;
  * - non-assessable areas, in yellow stripes, labelled A1, A2, ... at render time (`labelledAreas`);
  * - features, by their key symbols (FeatureGlyph); a detectable warning unit (pilot sweep #3 D') takes clicks
- *   (onSelectFeature) when nothing is being drawn or placed, the selected one (selectedFeatureId) with an amber halo.
+ *   (onSelectFeature) when nothing is being drawn or placed, as does a utility cover (lib/covers.js), the selected one (selectedFeatureId) with an amber halo.
  *   For a writer (with onChangeFeature) a press on a DWU selects it and dragging moves it, its outline following the
  *   pointer; the selected one has a round rotation handle above the middle of its top edge, and dragging it turns the
  *   DWU about its centre. Letting go hands the change to onChangeFeature(id, {sketch_x, sketch_y} or {rotation});
- *   Esc while dragging puts it back. Other features take no clicks;
- * - each flag's number in an orange circle at its top-left and its defect codes in its middle;
- * - "4\" Conc." / "7\" Conc." on each run of consecutive same-thickness flags that touch, and "Existing" or
- *   "Corner Qd" in the middle of such a flag (`thicknessRuns`);
+ *   Esc while dragging puts it back. A cover isn't dragged. Other features take no clicks;
+ * - each flag's number in an orange circle at its top-left;
+ * - "4\" Conc." / "7\" Conc." on each run of consecutive same-thickness flags that touch, and "Existing", "Tree"
+ *   or "Corner Qd" in the middle of such a flag (`thicknessRuns`);
  * - on a flag an approved IDR claimed (R1f), an "IDR #042" badge at its top-right, which opens that IDR (onOpenIdr).
- * Only the flags and the badges take clicks; the rest is drawing. A legend (SketchLegend) sits in the page's lower-left corner.
+ * Everything is drawn in page pixels, so it zooms with the page (zoom: RotatedPage); a drag starts after DRAG_SCREEN_PX and
+ * handles are never drawn smaller than MIN_HANDLE_PX, both on the screen, whatever the zoom.
  * - A click on empty page: places the armed shape there (onPlace), else a calibration point while calibrating
  *   (onCalibratePoint), else clears the selection (onSelect(null)).
+ * - With 'add' or 'cover' armed a click anywhere, a flag included, goes to onPlace(point, {x, y (in the window), flag:
+ *   the flag there or null}).
+ * - Measuring (Simplified Smart PIR), a drag draws an arrow, each end pulled onto the nearest flag corner (lib/
+ *   measureArrows.js; not with Shift held), handed to onArrow({from, to}, {x, y}); Ctrl- or Cmd-click still selects. The
+ *   arrows measured so far are drawn with their labels.
  * - A click on a flag selects it (while calibrating it is a calibration point instead), armed shape or not. For a
  *   writer, dragging an already selected flag moves it, even with a shape armed: the overlay alone follows the
  *   pointer, and letting go hands the new place to onMove; Esc while dragging puts it back.
@@ -99,7 +112,8 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  * onChangeFeature(id, changes), activeShape, calibrating,
  * calibratePoints ([{x, y}]), writer, strip (the saved strip's points, or null), stripShown, drawingStrip,
  * stripPoints ([{x, y}]), tintedIds (flag ids), onStripPoint({x, y}), onStripFinish(),
- * onPlace({x, y}), onSelect(id or null), onMove(id, {x, y}), onCalibratePoint({x, y}), onOpenIdr(flag), onImageError, showCorners
+ * onPlace({x, y}), onSelect(id or null), onMove(id, {x, y}), onCalibratePoint({x, y}), onOpenIdr(flag), onImageError, zoom, office (crosses shown),
+ * measuring, arrows, onArrow, showCorners
  * (marks the overlay's corners (0, 0) and (width, height), to check its alignment by eye).
  */
 export default function SketchCanvas({
@@ -109,6 +123,7 @@ export default function SketchCanvas({
   selectedIds = null, bundles = [], selectedBundleId = null, selectedSegmentId = null, drawingCurb = false, curbPoints = [],
   onCurbPoint, onCurbFinish, onToggleSelect, onRangeSelect, onSelectBundle, onSelectSegment, selectedFeatureId = null, onSelectFeature,
   onChangeFeature, matchLines = [], highlightedLineId = null, onMatchLineClick, onReshapeQuadrant, onReshapeRefused,
+  zoom = 1, office = true, measuring = false, arrows = [], onArrow,
 }) {
   const boxRef = useRef(null)
   const [drag, setDrag] = useState(null) // {id, start, origin, at}: a selected flag being moved
@@ -117,12 +132,49 @@ export default function SketchCanvas({
   const [dwuDrag, setDwuDrag] = useState(null)
   // A corner quadrant's handle being dragged: {id, handle, flag (as it was), dimensions (as the pointer has them)}
   const [cqDrag, setCqDrag] = useState(null)
+  const [arrowDrag, setArrowDrag] = useState(null) // {from, to}: an arrow being drawn
+  const [onScreen, setOnScreen] = useState(1) // how many screen pixels a page pixel is
   const [hiddenMeasures, setHiddenMeasures] = useState([]) // corner quadrants whose measurement overlay is hidden
   const tinted = new Set(tintedIds)
   const chosen = new Set(selectedIds ?? (selectedId ? [selectedId] : []))
   const drawingLine = drawingStrip || drawingCurb
   const scale = page.scale_px_per_ft
   const patterns = `sketch-${useId().replace(/:/g, '')}`
+
+  // The page's size on the screen, read again at every zoom and whenever the column changes: what keeps handles grabbable
+  const shownWidth = rotatedSize(page).width
+  useLayoutEffect(() => {
+    const box = boxRef.current
+    if (!box) return undefined
+    const measure = () => {
+      const { width } = box.getBoundingClientRect()
+      if (width > 0) setOnScreen(width / shownWidth)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [zoom, shownWidth])
+  const handleRadius = (r) => Math.max(r, MIN_HANDLE_PX / onScreen)
+
+  // Whether a drag has begun: its pointer has left the spot it was pressed at
+  const begun = (current, e) => current.live
+    || Math.hypot(e.clientX - current.pressed.x, e.clientY - current.pressed.y) >= DRAG_SCREEN_PX
+  const pressedAt = (e) => ({ x: e.clientX, y: e.clientY })
+
+  const overAll = measuring || activeShape === 'add' || activeShape === 'cover'
+  // The flag a point of the page is on, the one drawn last when they overlap; null for none
+  const flagAt = (point) => {
+    const spot = [{ x: -0.5, y: -0.5 }, { x: 0.5, y: -0.5 }, { x: 0, y: 0.5 }].map(({ x, y }) => ({ x: point.x + x, y: point.y + y }))
+    return flags.filter(flag => {
+      const outline = flagOutline(flag, scale)
+      return outline.length >= 3 && overlapArea(spot, outline) > 0
+    }).at(-1) ?? null
+  }
+  // An arrow's end: pulled onto the nearest flag corner, unless Shift is held
+  const arrowEnd = (point, e) => (e.shiftKey || !scale ? point
+    : snapToCorner(point, cornersOf(flags, scale), snapDistance(scale, 1 / onScreen)))
 
   const native = (e) => toNativeCoords(e, boxRef.current.getBoundingClientRect(), page)
 
@@ -166,7 +218,7 @@ export default function SketchCanvas({
   const pressHandle = (e, flag, handle) => {
     e.stopPropagation()
     if (e.button !== undefined && e.button !== 0) return
-    setCqDrag({ id: flag.id, handle, flag, dimensions: flag.dimensions })
+    setCqDrag({ id: flag.id, handle, flag, pressed: pressedAt(e), dimensions: flag.dimensions })
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
 
@@ -175,26 +227,39 @@ export default function SketchCanvas({
     e.stopPropagation()
     if (e.button !== undefined && e.button !== 0) return
     onSelectFeature?.(feature.feature_id)
-    if (!writer || !onChangeFeature) return
+    if (!writer || !onChangeFeature || !isDwu(feature)) return
     const start = native(e)
     const origin = { x: feature.sketch_x, y: feature.sketch_y }
     const from = feature.rotation ?? 0
-    setDwuDrag({ id: feature.feature_id, mode, start, origin, at: origin, bearing: bearingOf(origin, start), from, rotation: from })
+    setDwuDrag({ id: feature.feature_id, mode, pressed: pressedAt(e), start, origin, at: origin, bearing: bearingOf(origin, start), from, rotation: from })
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
 
   const pressPage = (e) => {
     if (e.button !== undefined && e.button !== 0) return
     const point = native(e)
-    if (drawingStrip) onStripPoint?.(point)
-    else if (drawingCurb) onCurbPoint?.(point)
+    if (measuring) {
+      if (e.ctrlKey || e.metaKey) {
+        const on = flagAt(point)
+        if (on) onToggleSelect?.(on.id)
+        return
+      }
+      const from = arrowEnd(point, e)
+      setArrowDrag({ from, to: from })
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      return
+    }
+    if (drawingStrip) onStripPoint?.(point, SAME_POINT_SCREEN_PX / onScreen)
+    else if (drawingCurb) onCurbPoint?.(point, SAME_POINT_SCREEN_PX / onScreen)
     else if (calibrating) onCalibratePoint?.(point)
+    else if (activeShape === 'add' || activeShape === 'cover') onPlace?.(point, { ...pressedAt(e), flag: flagAt(point) })
     else if (activeShape) onPlace?.(point)
     else onSelect?.(null)
   }
 
   const pressFlag = (e, flag) => {
-    if (calibrating || drawingLine) return // the page takes it as a calibration, strip or curb point
+    // The page takes it: a calibration, strip or curb point, an arrow's end, or a place for a flag or a cover
+    if (calibrating || drawingLine || overAll) return
     e.stopPropagation()
     if (e.button !== undefined && e.button !== 0) return
     if ((e.ctrlKey || e.metaKey) && onToggleSelect) {
@@ -210,33 +275,47 @@ export default function SketchCanvas({
     if (!writer || !wasSelected) return
     const start = native(e)
     const origin = { x: flag.sketch_x, y: flag.sketch_y }
-    setDrag({ id: flag.id, start, origin, at: origin })
+    setDrag({ id: flag.id, pressed: pressedAt(e), start, origin, at: origin })
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
 
   const movePointer = (e) => {
     if (drawingLine) setHover(native(e))
+    if (arrowDrag) {
+      const to = arrowEnd(native(e), e)
+      setArrowDrag(current => current && { ...current, to })
+      return
+    }
     if (cqDrag) {
+      if (!begun(cqDrag, e)) return
       const point = framePlacement(cqDrag.flag, scale).toFrame(native(e))
-      setCqDrag(current => current && { ...current, dimensions: dragDimensions(current.flag.dimensions, current.handle, point) })
+      setCqDrag(current => current && { ...current, live: true, dimensions: dragDimensions(current.flag.dimensions, current.handle, point) })
       return
     }
     if (dwuDrag) {
+      if (!begun(dwuDrag, e)) return
       const point = native(e)
       setDwuDrag(current => current && (current.mode === 'move'
-        ? { ...current, at: { x: current.origin.x + point.x - current.start.x, y: current.origin.y + point.y - current.start.y } }
-        : { ...current, rotation: normalDegrees(current.from + bearingOf(current.origin, point) - current.bearing) }))
+        ? { ...current, live: true, at: { x: current.origin.x + point.x - current.start.x, y: current.origin.y + point.y - current.start.y } }
+        : { ...current, live: true, rotation: normalDegrees(current.from + bearingOf(current.origin, point) - current.bearing) }))
       return
     }
-    if (!drag) return
+    if (!drag || !begun(drag, e)) return
     const point = native(e)
     setDrag(current => current && {
       ...current,
+      live: true,
       at: { x: current.origin.x + point.x - current.start.x, y: current.origin.y + point.y - current.start.y },
     })
   }
 
-  const release = () => {
+  const release = (e) => {
+    if (arrowDrag) {
+      const { from, to } = arrowDrag
+      setArrowDrag(null)
+      if (Math.hypot(to.x - from.x, to.y - from.y) * onScreen >= MIN_ARROW_SCREEN_PX) onArrow?.({ from, to }, pressedAt(e))
+      return
+    }
     if (cqDrag) {
       const { id, flag, dimensions } = cqDrag
       setCqDrag(null)
@@ -247,24 +326,25 @@ export default function SketchCanvas({
       return
     }
     if (dwuDrag) {
-      const { id, mode, origin, at, from, rotation } = dwuDrag
+      const { id, mode, at, from, rotation, live } = dwuDrag
       setDwuDrag(null)
-      if (mode === 'move' && Math.hypot(at.x - origin.x, at.y - origin.y) >= DRAG_THRESHOLD) {
+      if (!live) return
+      if (mode === 'move') {
         onChangeFeature?.(id, { sketch_x: Math.round(at.x * 100) / 100, sketch_y: Math.round(at.y * 100) / 100 })
-      } else if (mode === 'rotate' && rotation !== normalDegrees(from)) {
+      } else if (rotation !== normalDegrees(from)) {
         onChangeFeature?.(id, { rotation })
       }
       return
     }
     if (!drag) return
-    const { id, origin, at } = drag
+    const { id, at, live } = drag
     setDrag(null)
-    if (Math.hypot(at.x - origin.x, at.y - origin.y) >= DRAG_THRESHOLD) {
+    if (live) {
       onMove?.(id, { x: Math.round(at.x * 100) / 100, y: Math.round(at.y * 100) / 100 })
     }
   }
 
-  const crosshair = activeShape || calibrating || drawingLine
+  const crosshair = activeShape || calibrating || drawingLine || measuring
   const text = labelSize(scale)
   // A match line's letters and caption: at least a fiftieth of the page across, so a caption reads (and clicks) at a
   // page's fitted size
@@ -290,7 +370,7 @@ export default function SketchCanvas({
   const [first, second] = calibratePoints
 
   return (
-    <RotatedPage ref={boxRef} page={page} onImageError={onImageError} frame={<SketchLegend />}>
+    <RotatedPage ref={boxRef} page={page} onImageError={onImageError} zoom={zoom}>
       <svg
         data-testid="sketch-overlay"
         viewBox={`0 0 ${page.width_px} ${page.height_px}`}
@@ -299,7 +379,7 @@ export default function SketchCanvas({
         onPointerDown={pressPage}
         onPointerMove={movePointer}
         onPointerUp={release}
-        onPointerCancel={() => { setDrag(null); setDwuDrag(null); setCqDrag(null) }}
+        onPointerCancel={() => { setDrag(null); setDwuDrag(null); setCqDrag(null); setArrowDrag(null) }}
         onDoubleClick={() => {
           if (drawingStrip) onStripFinish?.()
           else if (drawingCurb) onCurbFinish?.()
@@ -358,7 +438,8 @@ export default function SketchCanvas({
         {drawn.map(({ flag, outline: own }) => {
           const outline = snapped.get(flag.id) ?? own
           const selected = chosen.has(flag.id)
-          const color = thicknessColor(flag.surveyed_thickness)
+          const color = classificationColor(flag)
+          const waiting = awaitsConfirmation(flag)
           const box = boundsOf(outline)
           const centre = centreOf(outline)
           const arm = Math.min(box.maxX - box.minX, box.maxY - box.minY) * 0.3
@@ -371,6 +452,7 @@ export default function SketchCanvas({
               aria-pressed={selected}
               data-flag-id={flag.id}
               data-fill={fill}
+              data-awaits-confirmation={waiting || undefined}
               data-would-flip={tinted.has(flag.id) || undefined}
               className={writer && selected && !calibrating ? 'cursor-move' : 'cursor-pointer'}
               onPointerDown={(e) => pressFlag(e, flag)}
@@ -392,8 +474,8 @@ export default function SketchCanvas({
                 fillOpacity={selected ? 0.75 : 0.55}
                 shapeRendering={crisp(flag)}
                 stroke={color}
-                strokeWidth={selected ? 3 : 1.5}
-                strokeDasharray={selected ? '6 3' : undefined}
+                strokeWidth={selected ? 3 : waiting ? 2.5 : 1.5}
+                strokeDasharray={waiting ? '3 4' : selected ? '6 3' : undefined}
                 vectorEffect="non-scaling-stroke"
               />
               {claimed.has(flag.id) && (
@@ -416,7 +498,7 @@ export default function SketchCanvas({
                   className="pointer-events-none"
                 />
               )}
-              {crossedOut(flag) && (
+              {office && crossedOut(flag) && (
                 <path
                   data-testid="non-assessable-cross"
                   d={`M${centre.x - arm} ${centre.y - arm} L${centre.x + arm} ${centre.y + arm} M${centre.x + arm} ${centre.y - arm} L${centre.x - arm} ${centre.y + arm}`}
@@ -474,17 +556,19 @@ export default function SketchCanvas({
               : stored
             const glyph = <FeatureGlyph key={feature.feature_id} feature={feature} scale={scale} size={text * 1.4} />
             const outline = feature.shape && scale ? flagOutline(feature, scale) : []
-            // A DWU is picked by its outline, unless something is being drawn or placed
-            if (!onSelectFeature || !isDwu(feature) || outline.length === 0) return glyph
+            // A DWU or a cover is picked by its outline (a cover without a size by its symbol), unless something is being
+            // drawn or placed
+            const dwu = isDwu(feature)
+            if (!onSelectFeature || !(dwu ? outline.length > 0 : isCover(feature))) return glyph
             const picked = feature.feature_id === selectedFeatureId
             const busy = drawingLine || calibrating || activeShape
-            const movable = writer && Boolean(onChangeFeature)
-            const handle = picked && movable && !busy ? dwuHandle(feature, scale, text * 1.6) : null
+            const movable = dwu && writer && Boolean(onChangeFeature)
+            const handle = picked && movable && !busy ? dwuHandle(feature, scale, Math.max(text * 1.6, (MIN_HANDLE_PX * 2) / onScreen)) : null
             return (
-              <g key={feature.feature_id} data-dwu={feature.feature_id}>
+              <g key={feature.feature_id} data-dwu={dwu ? feature.feature_id : undefined}>
                 <g
                   role="button"
-                  aria-label={`Detectable warning unit: ${dwuLabel(feature)}`}
+                  aria-label={dwu ? `Detectable warning unit: ${dwuLabel(feature)}` : featureTypeLabel(feature.feature_type)}
                   aria-pressed={picked}
                   data-feature-id={feature.feature_id}
                   data-dragging={dragged && dwuDrag.mode === 'move' ? 'true' : undefined}
@@ -496,8 +580,13 @@ export default function SketchCanvas({
                       strokeWidth="6" vectorEffect="non-scaling-stroke" />
                   )}
                   {glyph}
-                  <polygon points={svgPoints(outline)} fill="transparent" stroke="transparent" strokeWidth="8"
-                    vectorEffect="non-scaling-stroke" />
+                  {outline.length > 0 ? (
+                    <polygon points={svgPoints(outline)} fill="transparent" stroke="transparent" strokeWidth="8"
+                      vectorEffect="non-scaling-stroke" />
+                  ) : (
+                    <circle cx={feature.sketch_x} cy={feature.sketch_y} r={handleRadius(text * 0.6)} fill="transparent"
+                      stroke={picked ? SEGMENT_SELECTED_INK : 'transparent'} strokeWidth="3" vectorEffect="non-scaling-stroke" />
+                  )}
                 </g>
                 {handle && (
                   <g
@@ -510,7 +599,7 @@ export default function SketchCanvas({
                   >
                     <line x1={handle.edge.x} y1={handle.edge.y} x2={handle.x} y2={handle.y} stroke={SEGMENT_SELECTED_INK}
                       strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-                    <circle cx={handle.x} cy={handle.y} r={text * 0.45} fill="#ffffff" stroke={SEGMENT_SELECTED_INK}
+                    <circle cx={handle.x} cy={handle.y} r={handleRadius(text * 0.45)} fill="#ffffff" stroke={SEGMENT_SELECTED_INK}
                       strokeWidth="2" vectorEffect="non-scaling-stroke" />
                   </g>
                 )}
@@ -522,9 +611,7 @@ export default function SketchCanvas({
         <g data-testid="flag-marks" className="pointer-events-none select-none">
           {drawn.map(({ flag, outline }) => {
             const box = boundsOf(outline)
-            const centre = centreOf(outline)
             const r = text * 0.7
-            const codes = flag.defect_codes ?? []
             return (
               <g key={flag.id} data-flag-marks={flag.id}>
                 <circle cx={box.minX + r} cy={box.minY + r} r={r} fill={FLAG_NUMBER_COLOR} stroke="#ffffff" strokeWidth="1" vectorEffect="non-scaling-stroke" />
@@ -539,23 +626,6 @@ export default function SketchCanvas({
                 >
                   {flag.display_order}
                 </text>
-                {codes.length > 0 && (
-                  <text
-                    data-testid="defect-codes"
-                    x={centre.x}
-                    y={centre.y}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fontSize={text * 0.9}
-                    fontWeight="700"
-                    fill="#111827"
-                    stroke="#ffffff"
-                    strokeWidth={text / 8}
-                    paintOrder="stroke"
-                  >
-                    {codes.join(' ')}
-                  </text>
-                )}
               </g>
             )
           })}
@@ -642,7 +712,7 @@ export default function SketchCanvas({
                   onClick={() => setHiddenMeasures(current => (current.includes(flag.id)
                     ? current.filter(id => id !== flag.id) : [...current, flag.id]))}
                 >
-                  <circle cx={eye.x} cy={eye.y} r={size * 0.9} fill="#ffffff" stroke="#6b7280" strokeWidth="1"
+                  <circle cx={eye.x} cy={eye.y} r={handleRadius(size * 0.9)} fill="#ffffff" stroke="#6b7280" strokeWidth="1"
                     vectorEffect="non-scaling-stroke" />
                   <ellipse cx={eye.x} cy={eye.y} rx={size * 0.55} ry={size * 0.32} fill="none" stroke="#374151"
                     strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
@@ -656,7 +726,7 @@ export default function SketchCanvas({
                   const point = toPage(at)
                   return (
                     <circle key={key} role="button" aria-label={`Drag ${key === 'AB' ? 'A and B' : key} of flag #${flag.display_order}`}
-                      data-handle={key} cx={point.x} cy={point.y} r={size * 0.55} fill="#ffffff" stroke={NON_ASSESSABLE_INK}
+                      data-handle={key} cx={point.x} cy={point.y} r={handleRadius(size * 0.55)} fill="#ffffff" stroke={NON_ASSESSABLE_INK}
                       strokeWidth="2" vectorEffect="non-scaling-stroke" className="cursor-grab"
                       onPointerDown={(e) => pressHandle(e, flag, key)} />
                   )
@@ -836,6 +906,37 @@ export default function SketchCanvas({
               <circle key={index} cx={point.x} cy={point.y} r="4" fill={STRIP_INK} vectorEffect="non-scaling-stroke" />
             ))}
           </g>
+        )}
+
+        {(arrows.length > 0 || arrowDrag) && (
+          <g data-testid="measure-arrows" className="pointer-events-none select-none">
+            {[...arrows, ...(arrowDrag ? [arrowDrag] : [])].map((arrow, index) => {
+              const { from, to, feet } = arrow
+              const length = Math.hypot(to.x - from.x, to.y - from.y) || 1
+              const [ux, uy] = [(to.x - from.x) / length, (to.y - from.y) / length]
+              const head = Math.min(9 / onScreen, length / 3)
+              const tip = (end, way) => `M${end.x - way * head * ux - head * 0.5 * uy} ${end.y - way * head * uy + head * 0.5 * ux} `
+                + `L${end.x} ${end.y} L${end.x - way * head * ux + head * 0.5 * uy} ${end.y - way * head * uy - head * 0.5 * ux}`
+              const size = Math.max(text * 0.8, 11 / onScreen)
+              return (
+                <g key={index} data-arrow={index}>
+                  <path d={`M${from.x} ${from.y} L${to.x} ${to.y} ${tip(to, 1)} ${tip(from, -1)}`} fill="none" stroke={MEASURE_INK}
+                    strokeWidth="2" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                  {feet !== undefined && (
+                    <text x={(from.x + to.x) / 2} y={(from.y + to.y) / 2} textAnchor="middle" dominantBaseline="central"
+                      fontSize={size} fontWeight="700" fill={MEASURE_INK} stroke="#ffffff" strokeWidth={size / 4} paintOrder="stroke">
+                      {arrowLabel(arrow, index)}
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+          </g>
+        )}
+
+        {/* Over everything while an arrow, an added flag or a cover is placed: a badge or a label takes no click then */}
+        {overAll && (
+          <rect data-testid="capture" x="0" y="0" width={page.width_px} height={page.height_px} fill="transparent" />
         )}
 
         {calibrating && first && (

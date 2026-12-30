@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { createFlagOnPage, deleteFlag, getFlag, listFlags, updateFlag } from '../flags'
+import { confirmFlag, createFlagOnPage, deleteFlag, getFlag, listFlags, updateFlag } from '../flags'
 import { mockFetch, mockFetchNoContent, fetchUrl, fetchInit } from '../../test/mockFetch'
 
 beforeEach(() => {
@@ -31,6 +31,13 @@ describe('listFlags and getFlag', () => {
 })
 
 describe('createFlagOnPage, updateFlag and deleteFlag', () => {
+  it('POSTs a confirmation, without a body', async () => {
+    mockFetch(200, { data: { ...FLAG, added_flag_confirmed: true } })
+    expect((await confirmFlag(FLAG_ID)).added_flag_confirmed).toBe(true)
+    expect(fetchUrl().pathname).toBe(`/v1/flags/${FLAG_ID}/confirm`)
+    expect(fetchInit().method).toBe('POST')
+  })
+
   it('POSTs a flag to the page', async () => {
     mockFetch(201, { data: FLAG })
     expect(await createFlagOnPage(PAGE_ID, VALUES)).toEqual(FLAG)

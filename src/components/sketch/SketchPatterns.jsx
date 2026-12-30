@@ -1,12 +1,11 @@
-// The sketch's fills, as the DOT Construction Report draws them: light-blue stipple (a new 4" flag), white (a new 7"
-// flag, or a corner quadrant), tan hatch (a flag that isn't assessable), yellow stripes (a non-assessable area) and
-// light grey (an existing flag, pilot sweep #3)
+// The sketch's fills (Simplified Smart PIR), by what a flag is: light-blue stipple (constructed 4"), tan (constructed 7"),
+// white (existing, or a corner quadrant), green (a tree); and yellow stripes for a non-assessable area
 export const SKETCH_FILLS = {
   stipple: { background: '#dbeafe', ink: '#3b82f6' },
   white: { background: '#ffffff', ink: null },
-  hatch: { background: '#f3e3c3', ink: '#a8804a' },
+  tan: { background: '#eed9b0', ink: null },
+  tree: { background: '#bbf7d0', ink: null },
   stripes: { background: '#fef9c3', ink: '#eab308' },
-  existing: { background: '#e5e7eb', ink: null },
 }
 
 // The circle a flag's number sits in, and the cross over a flag that isn't assessable
@@ -20,22 +19,18 @@ export const fillUrl = (prefix, fill) => (SKETCH_FILLS[fill]?.ink === null
   ? SKETCH_FILLS[fill].background : `url(#${prefix}-${fill})`)
 
 /**
- * The SVG <defs> of the sketch's patterned fills (stipple, hatch, stripes and the corner quadrant's claim; white and existing are plain colours), each with
+ * The SVG <defs> of the sketch's patterned fills (stipple, stripes and the corner quadrant's claim; the others are plain colours), each with
  * the id `<prefix>-<fill>`. Render it inside the <svg> that uses them, and paint with fillUrl(prefix, fill).
  * Props: prefix (unique on the page), unit (the pattern's tile, in the svg's user units).
  */
 export default function SketchPatterns({ prefix, unit }) {
-  const { stipple, hatch, stripes } = SKETCH_FILLS
+  const { stipple, stripes } = SKETCH_FILLS
   return (
     <defs>
       <pattern id={`${prefix}-stipple`} patternUnits="userSpaceOnUse" width={unit} height={unit}>
         <rect width={unit} height={unit} fill={stipple.background} />
         <circle cx={unit / 4} cy={unit / 4} r={unit / 10} fill={stipple.ink} />
         <circle cx={(3 * unit) / 4} cy={(3 * unit) / 4} r={unit / 10} fill={stipple.ink} />
-      </pattern>
-      <pattern id={`${prefix}-hatch`} patternUnits="userSpaceOnUse" width={unit} height={unit} patternTransform="rotate(45)">
-        <rect width={unit} height={unit} fill={hatch.background} />
-        <line x1="0" y1="0" x2="0" y2={unit} stroke={hatch.ink} strokeWidth={unit / 6} />
       </pattern>
       {/* A flag a corner quadrant claims: thin tan diagonals over its own fill, see-through between them */}
       <pattern id={`${prefix}-cq-claim`} patternUnits="userSpaceOnUse" width={unit} height={unit} patternTransform="rotate(45)">

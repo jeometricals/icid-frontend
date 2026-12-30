@@ -83,12 +83,12 @@ const release = (x, y) => fireEvent.pointerUp(overlay(), { clientX: x, clientY: 
 const click = (target, x, y) => { press(target, x, y); release(x, y) }
 
 describe('SketchWorkspace — the sketch', () => {
-  it("reads the PIR's flags and contract items, and draws this page's flags in their thickness colours", async () => {
+  it("reads the PIR's flags and contract items, and draws this page's flags in the colours of what they are", async () => {
     await renderLoaded()
     expect(api.listFlags).toHaveBeenCalledWith(PIR.id)
     expect(api.getContractItems).toHaveBeenCalledWith('HWS0023')
     expect(flagShape(1).querySelector('polygon')).toHaveAttribute('stroke', '#2563eb')
-    expect(flagShape(2).querySelector('polygon')).toHaveAttribute('stroke', '#dc2626')
+    expect(flagShape(2).querySelector('polygon')).toHaveAttribute('stroke', '#a16207')
     expect(screen.queryByRole('button', { name: 'Flag #3' })).not.toBeInTheDocument()
     // A 5 ft square at 10 px/ft, centred on (300, 200)
     expect(flagShape(1).querySelector('polygon')).toHaveAttribute('points', '275.00,175.00 325.00,175.00 325.00,225.00 275.00,225.00')
@@ -121,7 +121,7 @@ describe('SketchWorkspace — placing flags', () => {
     await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalled())
     expect(api.createFlagOnPage).toHaveBeenCalledWith('page-1', {
       display_order: 4, shape: 'rectangle', dimensions: { L: 5, W: 5 }, sketch_x: 640, sketch_y: 410, rotation: 0,
-      surveyed_mark: 'number_only', surveyed_is_assessable: true, surveyed_thickness: '4in', added_in_field: false,
+      surveyed_mark: 'number_only', surveyed_is_assessable: true, classification: 'constructed_4', added_in_field: false,
     })
     expect(await screen.findByRole('button', { name: 'Flag #4' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('complementary', { name: 'Flag #4' })).toBeInTheDocument()
@@ -192,9 +192,9 @@ describe('SketchWorkspace — selecting and deleting', () => {
   it("updates the drawing from the panel's saved answer", async () => {
     await renderLoaded()
     click(flagShape(1), 300, 200)
-    await userEvent.click(screen.getByRole('radio', { name: '7" as 4"' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Tree' }))
     // The flag's own outline (behind it, the selection's blue rim)
-    await waitFor(() => expect(flagShape(1).querySelector('polygon:not([data-testid])')).toHaveAttribute('stroke', '#d97706'))
+    await waitFor(() => expect(flagShape(1).querySelector('polygon:not([data-testid])')).toHaveAttribute('stroke', '#15803d'))
   })
 })
 
@@ -310,9 +310,9 @@ describe('SketchWorkspace — the fallback list', () => {
     const list = screen.getByRole('region', { name: 'All flags' })
     const rows = within(list).getAllByRole('row').slice(1)
     expect(rows.map(row => row.textContent)).toEqual([
-      '11Rectangle4"—25.00 SF—',
-      '12Rectangle7"—25.00 SF—',
-      `23Rectangle4"${MOCK_CONTRACT_ITEMS[0].item_no} — ${MOCK_CONTRACT_ITEMS[0].description}25.00 SF30.00 SF`,
+      '11Constructed 4"—Rectangle—25.00 SF25.00 SFYes—',
+      '12Constructed 7"—Rectangle—25.00 SF25.00 SFYes—',
+      `23Constructed 4"—Rectangle${MOCK_CONTRACT_ITEMS[0].item_no} — ${MOCK_CONTRACT_ITEMS[0].description}25.00 SF30.00 SFreportedYes—`,
     ])
     expect(within(list).queryByRole('button')).not.toBeInTheDocument()
     expect(within(list).queryByRole('textbox')).not.toBeInTheDocument()
@@ -707,7 +707,7 @@ describe('SketchWorkspace — the scrollable page stack (Slice Y4b)', () => {
 
   it('keeps the toolbar and the panel sticky', async () => {
     await renderLoaded({ pages: PAGES })
-    expect(screen.getByTestId('sketch-toolbar')).toHaveClass('sticky', 'top-0', 'flex-nowrap')
+    expect(screen.getByTestId('sketch-toolbar')).toHaveClass('sticky', 'top-0')
     expect(screen.getByTestId('sketch-panel')).toHaveClass('lg:sticky')
   })
 
@@ -999,14 +999,14 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
     await userEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
     click(overlay(), 300, 200)
     await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalledTimes(1))
-    expect(api.createFlagOnPage.mock.calls[0][1].surveyed_thickness).toBe('4in') // the first: the defaults
+    expect(api.createFlagOnPage.mock.calls[0][1].classification).toBe('constructed_4') // the first: the defaults
     // Edit it to 7" in the panel
-    await userEvent.click(await screen.findByRole('radio', { name: '7"' }))
-    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledWith('new', expect.objectContaining({ surveyed_thickness: '7in' })))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Constructed 7"' }))
+    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledWith('new', { classification: 'constructed_7' }))
     // The next one starts as 7"
     click(overlay(), 700, 500)
     await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalledTimes(2))
-    expect(api.createFlagOnPage.mock.calls[1][1]).toMatchObject({ display_order: 2, surveyed_thickness: '7in', sketch_x: 700 })
+    expect(api.createFlagOnPage.mock.calls[1][1]).toMatchObject({ display_order: 2, classification: 'constructed_7', sketch_x: 700 })
   })
 
   it("starts blank on a fresh load even when the PIR has flags", async () => {
@@ -1015,7 +1015,7 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
     await userEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
     click(overlay(), 1000, 600)
     await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalled())
-    expect(api.createFlagOnPage.mock.calls[0][1]).toMatchObject({ surveyed_thickness: '4in', surveyed_mark: 'number_only' })
+    expect(api.createFlagOnPage.mock.calls[0][1]).toMatchObject({ classification: 'constructed_4', surveyed_mark: 'number_only' })
   })
 
   it('Apply template is off with nothing selected, and PATCHes each selected flag', async () => {
@@ -1031,7 +1031,7 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
     await userEvent.click(screen.getByRole('menuitem', { name: /Driveway 5×5×7"/ }))
     await waitFor(() => expect(api.updateFlag).toHaveBeenCalledTimes(3))
     for (const id of ['f1', 'f2', 'f3']) {
-      expect(api.updateFlag).toHaveBeenCalledWith(id, expect.objectContaining({ surveyed_thickness: '7in', shape: 'rectangle', dimensions: { L: 5, W: 5 } }))
+      expect(api.updateFlag).toHaveBeenCalledWith(id, expect.objectContaining({ classification: 'constructed_7', shape: 'rectangle', dimensions: { L: 5, W: 5 } }))
     }
     expect(await screen.findByText('Driveway 5×5×7" applied to 3 flags.')).toBeInTheDocument()
     // The selection stays

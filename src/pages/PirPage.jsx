@@ -320,6 +320,8 @@ export default function PirPage() {
               writer={writer}
               stripWriter={stripWriter}
               bundleWriter={stripWriter}
+              userId={user?.uuid ?? null}
+              defaultMode={stripWriter ? 'office' : 'field'}
               onPageSaved={(saved) => {
                 replacePage(saved)
                 setToast(`Page ${saved.page_number} scale set to ${scaleText(saved.scale_px_per_ft)}.`)

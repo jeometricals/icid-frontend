@@ -1,9 +1,28 @@
-// A new flag's starting values, and the colours flags are drawn in
+// A new flag's starting values
+import { classificationOf } from './classification'
 
 /** The display order a new flag starts with: one past the highest of the PIR's flags, or 1 for its first. */
 export function nextDisplayOrder(flags) {
   return flags.length === 0 ? 1 : Math.max(...flags.map(flag => flag.display_order)) + 1
 }
+
+// How big a flag added in the field starts, in feet
+export const ADDED_FLAG_DIMENSIONS = { L: 5, W: 5 }
+
+/**
+ * The body of a flag added in the field (Simplified Smart PIR): a 5 x 5 ft rectangle at the clicked point, of the
+ * classification picked. The backend records who added it; an inspector's bills once it is confirmed.
+ */
+export const addedFlagValues = (classification, { x, y }, flags) => ({
+  display_order: nextDisplayOrder(flags),
+  shape: 'rectangle',
+  dimensions: { ...ADDED_FLAG_DIMENSIONS },
+  sketch_x: Math.round(x * 100) / 100,
+  sketch_y: Math.round(y * 100) / 100,
+  rotation: 0,
+  added_in_field: true,
+  classification,
+})
 
 // The dimensions (feet) a flag of each shape is placed with: a 5 ft piece, to be edited in the panel (a corner
 // quadrant a small corner, no correction, its C the automatic one: √(6² + 6²))
@@ -21,7 +40,7 @@ export const DEFAULT_DIMENSIONS = {
 // quantity. A corner quadrant is never inherited from (its classification is forced by the backend).
 const INHERITED_FIELDS = [
   'rotation', 'surveyed_mark', 'surveyed_is_assessable', 'surveyed_non_assessable_reason', 'surveyed_thickness',
-  'added_in_field', 'pay_item_id', 'defect_codes', 'is_existing',
+  'pay_item_id', 'defect_codes',
 ]
 
 /** Whether a saved flag is one a new flag may inherit from: any but a corner quadrant. */
@@ -29,9 +48,11 @@ export const inheritsFrom = (flag) => Boolean(flag) && flag.shape !== 'corner_qu
 
 /**
  * The body of a flag placed by a click: the next display order, the shape with its default dimensions, centred on
- * the clicked point (native page pixels) and unrotated, marked "number only", assessable, 4" thick. With `last` (the
- * last flag saved in the workspace, Slice Bulk Measurement A) it takes that flag's classification, pay item, rotation
- * and defect codes, and its dimensions when it is of the same shape; a corner quadrant as `last` counts as none.
+ * the clicked point (native page pixels) and unrotated, marked "number only", assessable, constructed 4" (its pay item
+ * the backend's default). With `last` (the last flag saved in the workspace, Slice Bulk Measurement A) it takes that
+ * flag's classification, survey, pay item, rotation and defect codes, and its dimensions when it is of the same shape;
+ * a corner quadrant as `last` counts as none, and a new corner quadrant takes only the rotation. An override of the last
+ * flag's assessability is that flag's own.
  */
 export function newFlagValues(shape, { x, y }, flags, last = null) {
   const values = {
@@ -43,24 +64,21 @@ export function newFlagValues(shape, { x, y }, flags, last = null) {
     rotation: 0,
     surveyed_mark: 'number_only',
     surveyed_is_assessable: true,
-    surveyed_thickness: '4in',
+    classification: 'constructed_4',
     added_in_field: false,
   }
   if (!inheritsFrom(last)) return values
+  if (shape === 'corner_quadrant') return { ...values, rotation: last.rotation ?? 0 }
+  const overridden = last.is_assessable_override !== null && last.is_assessable_override !== undefined
   for (const field of INHERITED_FIELDS) {
     // A null pay item isn't sent: the backend then gives a non-assessable flag its thickness's
     if (last[field] === undefined || (field === 'pay_item_id' && last[field] === null)) continue
+    if (overridden && field.startsWith('surveyed_') && field.includes('assessable')) continue
+    // A flag added in the field carries no mark; a flag of the survey carries one
+    if (field === 'surveyed_mark' && last[field] === 'none') continue
     values[field] = structuredClone(last[field])
   }
+  values.classification = classificationOf(last)
   if (last.shape === shape && last.dimensions) values.dimensions = structuredClone(last.dimensions)
   return values
 }
-
-// A flag's colour on the sketch, by its surveyed thickness (the toolbar's legend); an unknown one is grey
-export const THICKNESS_COLORS = {
-  '4in': '#2563eb',
-  '7in_as_4in': '#d97706',
-  '7in': '#dc2626',
-}
-
-export const thicknessColor = (thickness) => THICKNESS_COLORS[thickness] ?? '#6b7280'

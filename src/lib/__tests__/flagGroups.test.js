@@ -8,12 +8,14 @@ const flag = (id, order, thickness, extra = {}) => ({
 })
 
 describe('flagFill', () => {
-  it('stipples a new 4" flag and a 7" assessed as 4", whitens a new 7" and hatches one that isn\'t assessable', () => {
+  it('is by what a flag is, whether or not it is assessable: a 7" assessed as 4" is built 7"', () => {
     expect(flagFill(flag('a', 1, '4in'))).toBe('stipple')
-    expect(flagFill(flag('b', 1, '7in_as_4in'))).toBe('stipple')
-    expect(flagFill(flag('c', 1, '7in'))).toBe('white')
-    expect(flagFill(flag('d', 1, '7in', { surveyed_is_assessable: false }))).toBe('hatch')
-    expect(flagFill(flag('e', 1, '4in', { surveyed_is_assessable: false }))).toBe('hatch')
+    expect(flagFill(flag('b', 1, '7in_as_4in'))).toBe('tan')
+    expect(flagFill(flag('c', 1, '7in'))).toBe('tan')
+    expect(flagFill(flag('t', 1, '4in', { is_tree: true }))).toBe('tree')
+    expect(flagFill(flag('g', 1, '7in', { classification: 'constructed_4' }))).toBe('stipple')
+    expect(flagFill(flag('d', 1, '7in', { surveyed_is_assessable: false }))).toBe('tan')
+    expect(flagFill(flag('e', 1, '4in', { surveyed_is_assessable: false }))).toBe('stipple')
   })
 })
 
@@ -22,8 +24,9 @@ describe('existing flags and corner quadrants (pilot sweep #3)', () => {
   const quadrant = (id, order) => flag(id, order, '4in', { shape: 'corner_quadrant', surveyed_is_assessable: false,
     dimensions: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 } })
 
-  it('fills an existing flag grey and a corner quadrant plain, crossing out neither', () => {
-    expect(flagFill(existing('e', 1))).toBe('existing')
+  it('fills an existing flag white and a corner quadrant plain, crossing out neither', () => {
+    expect(flagFill(existing('e', 1))).toBe('white')
+    expect(crossedOut(flag('t', 1, '4in', { is_tree: true, surveyed_is_assessable: false }))).toBe(false)
     expect(flagFill(quadrant('q', 1))).toBe('white')
     expect(crossedOut(existing('e', 1))).toBe(false)
     expect(crossedOut(quadrant('q', 1))).toBe(false)
