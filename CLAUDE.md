@@ -1134,8 +1134,7 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     Info (each section's disabled "Bulk Upload ..." button).
   - Not used yet: the areas', features' and segments' writes, and the page title block (`GET` / `PUT
     /v1/pir-pages/{id}/annotations`), which only the import sets.
-- **Simplified Smart PIR (Phase 2a).** What a flag is, a sketch that zooms, and tools for the field and the office. The backend's
-  migration 067 must be live before this is deployed.
+- **Simplified Smart PIR (Phase 2a).** What a flag is, a sketch that zooms, and tools for the field and the office.
   - **Classification** (`lib/classification.js`, `ClassificationPicker`): Constructed 4" (blue stipple), Constructed 7" (tan),
     Existing (white, grey line), Tree (green). The panel's first control, sent alone (`{classification}`); the pay item the
     backend swaps with it comes back in the answer (only while the flag has the old default or none). Off for a claimed flag;
