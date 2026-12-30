@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SketchWorkspace, { FEW_CORNERS } from '../SketchWorkspace'
 import { DRAW_FIRST } from '../BundleModal'
@@ -229,6 +229,41 @@ describe('a bundle drawn on the page', () => {
     dragHandle('Drag corner 2', [375, 175], [425, 175])
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('frozen meanwhile'))
     expect((await outline()).getAttribute('points')).toBe(before)
+  })
+
+  it('a quick drag, let go before its move is drawn, is a drag', async () => {
+    await drawn()
+    await outline()
+    press(label(), 325, 200)
+    const handle = screen.getByRole('button', { name: 'Drag corner 2' })
+    act(() => {
+      for (const [type, x] of [['pointerdown', 375], ['pointermove', 425], ['pointerup', 425]]) {
+        handle.dispatchEvent(new PointerEvent(type, { bubbles: true, ...at(x, 175) }))
+      }
+    })
+    expect(api.updateMeasurement).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.getByTestId('outline-sides')).toHaveTextContent('15.00 ft'))
+  })
+
+  it('a read begun before a change never undoes it, and one change is saved at a time', async () => {
+    await drawn()
+    await outline()
+    press(label(), 325, 200)
+    let answer
+    const slow = new Promise(resolve => { answer = resolve })
+    api.updateMeasurement.mockImplementation(() => slow)
+    let late
+    api.getMeasurement.mockImplementation(() => new Promise(resolve => { late = resolve }))
+    flags = flags.map(found => ({ ...found, computed_quantity: 26 }))
+    dragHandle('Drag corner 2', [375, 175], [425, 175])
+    const moved = (await outline()).getAttribute('points')
+    expect(screen.queryByRole('button', { name: 'Drag corner 2' })).not.toBeInTheDocument()
+    late?.(bundle())
+    expect((await outline()).getAttribute('points')).toBe(moved)
+    api.getMeasurement.mockResolvedValue(bundle({ outer_dimensions: outlineOf([CORNERS[0], { x: 425, y: 175 }, CORNERS[2], CORNERS[3]]) }))
+    answer(bundle({ outer_dimensions: outlineOf([CORNERS[0], { x: 425, y: 175 }, CORNERS[2], CORNERS[3]]) }))
+    expect(await screen.findByRole('button', { name: 'Drag corner 2' })).toBeInTheDocument()
+    expect((await outline()).getAttribute('points')).toBe(moved)
   })
 
   it("turns a side into an arc from the panel; the eye hides the sides' lengths", async () => {

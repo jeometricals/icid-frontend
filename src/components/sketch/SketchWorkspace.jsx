@@ -218,6 +218,8 @@ export default function SketchWorkspace({
   const [arrowDraft, setArrowDraft] = useState(null) // {page, from, to, at}: an arrow waiting for its feet
   const [measurements, setMeasurements] = useState({}) // the bundles as last read (whoever bundles), by id
   const [outlineRound, setOutlineRound] = useState(0) // bumped when a bundle changed on the page: read and shown afresh
+  const [outlineBusy, setOutlineBusy] = useState(false) // an outline changed on the page is being saved
+  const outlineEdits = useRef(0) // counts the changes: a read begun before one is stale
   // An outline being drawn: {pageId, flagIds, points: [{x, y, snapped}], arcs: {side index: bulge}}; null for none
   const [tracing, setTracing] = useState(null)
   const [cornerDraft, setCornerDraft] = useState(null) // {point, at, drawn}: a corner waiting for its side's length
@@ -274,6 +276,7 @@ export default function SketchWorkspace({
   useEffect(() => {
     if (!bundleWriter) return undefined
     let ignore = false
+    const edits = outlineEdits.current
     const ids = [...new Set(flags.filter(flag => flag.bundled).map(flag => flag.measurement_id))]
     Promise.all(ids.map(async id => {
       try {
@@ -281,7 +284,7 @@ export default function SketchWorkspace({
       } catch {
         return [id, null] // its members' rings are drawn
       }
-    })).then(found => { if (!ignore) setMeasurements(Object.fromEntries(found.filter(([, bundle]) => bundle))) })
+    })).then(found => { if (!ignore && edits === outlineEdits.current) setMeasurements(Object.fromEntries(found.filter(([, bundle]) => bundle))) })
     return () => { ignore = true }
   }, [bundledKey, bundleWriter, outlineRound]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -541,6 +544,8 @@ export default function SketchWorkspace({
     const before = measurements[id]
     const put = (bundle) => setMeasurements(current => ({ ...current, [id]: bundle }))
     setActionError(null)
+    setOutlineBusy(true)
+    outlineEdits.current += 1
     put({ ...before, outer_dimensions: outline })
     try {
       put(await updateMeasurement(id, outlineBody(outline)))
@@ -550,6 +555,7 @@ export default function SketchWorkspace({
       put(before)
       setActionError(`Couldn't change bundle M${numbers[id] ?? '?'}'s outline: ${err.message}`)
     }
+    setOutlineBusy(false)
   }
   const outlineOn = (id) => (isPolygon(measurements[id]) ? {
     outline: measurements[id].outer_dimensions, stale: measurements[id].needs_remeasure, frozen: measurements[id].frozen,
@@ -1087,7 +1093,7 @@ export default function SketchWorkspace({
                   onTracePoint={(corner, at) => traceCorner(page, corner, at)}
                   onTraceChange={changeTrace}
                   onTraceFinish={finishTracing}
-                  onChangeOutline={bundleWriter && writer ? changeOutline : undefined}
+                  onChangeOutline={bundleWriter && writer && !outlineBusy ? changeOutline : undefined}
                   onOutlineRefused={(problem) => setActionError(`The outline stays as it was: ${problem}`)}
                   flags={pageFlags}
                   areas={areas}
@@ -1159,7 +1165,7 @@ export default function SketchWorkspace({
               flags={flags}
               office={office}
               scale={pageOf(flags.find(flag => flag.measurement_id === selectedBundle)?.pir_page_id)?.scale_px_per_ft ?? null}
-              onChanged={(saved) => { setMeasurements(current => ({ ...current, [saved.measurement_id]: saved })); refreshFlags() }}
+              onChanged={(saved) => { outlineEdits.current += 1; setMeasurements(current => ({ ...current, [saved.measurement_id]: saved })); refreshFlags() }}
               onUnbundled={() => { setSelectedBundle(null); refreshFlags(); setToast('Bundle broken up: each flag measured on its own again.') }}
             />
           ) : pickedDwu ? (

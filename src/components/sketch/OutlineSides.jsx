@@ -16,14 +16,14 @@ export default function OutlineSides({ outline, scale, onChange, disabled = fals
     if (feet > 0) onChange(withBulge(outline, index, feet * scale))
   }
   return (
-    <ul data-testid="outline-sides" className="mt-1 max-h-60 space-y-1 overflow-y-auto text-sm text-gray-700">
+    <ul data-testid="outline-sides" className="mt-1 max-h-60 space-y-1 overflow-y-auto pr-1 text-sm text-gray-700">
       {outline.segments.map(({ kind, bulge }, index) => (
         <li key={index} className="flex items-center gap-2 tabular-nums">
-          <span className="w-14 text-gray-500">Side {index + 1}</span>
-          <span className="w-16">{sideFeet(outline, index, scale).toFixed(2)} ft</span>
+          <span className="shrink-0 whitespace-nowrap text-gray-500">Side {index + 1}</span>
+          <span className="shrink-0 whitespace-nowrap">{sideFeet(outline, index, scale).toFixed(2)} ft</span>
           {kind === 'arc' && bulge < 0 && <span>inward arc {(-bulge / scale).toFixed(2)} ft</span>}
           {kind === 'arc' && bulge > 0 && (
-            <label className="flex items-center gap-1 text-xs text-gray-600">height
+            <label className="flex items-center gap-1 text-xs text-gray-600">arc
               <input type="number" min="0" step="0.01" disabled={disabled} aria-label={`Side ${index + 1} arc height (ft)`}
                 value={typed[index] ?? (bulge / scale).toFixed(2)}
                 onChange={(e) => setTyped(current => ({ ...current, [index]: e.target.value }))}
@@ -33,14 +33,14 @@ export default function OutlineSides({ outline, scale, onChange, disabled = fals
                   e.preventDefault()
                   setHeight(index)
                 }}
-                className="input-field w-20 px-1 py-0.5 text-sm" />
+                className="input-field w-16 px-1 py-0.5 text-sm" />
             </label>
           )}
           <span className="flex-1" />
           <button type="button" disabled={disabled} onClick={() => onChange(withSideTurned(outline, index))}
             aria-label={`Make side ${index + 1} ${kind === 'arc' ? 'a line' : 'an arc'}`}
-            className="text-xs font-medium text-construction-700 hover:underline disabled:text-gray-400">
-            {kind === 'arc' ? 'Make a line' : 'Make an arc'}
+            className="shrink-0 whitespace-nowrap text-xs font-medium text-construction-700 hover:underline disabled:text-gray-400">
+            {kind === 'arc' ? 'To line' : 'To arc'}
           </button>
         </li>
       ))}

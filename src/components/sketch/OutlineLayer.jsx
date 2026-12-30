@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { svgPoints } from '../../lib/flagGeometry'
 import {
   apexOf, bulgeAt, drawnOutline, drawnSide, outlineArea, outlineProblem, sideFeet, withBulge, withSideTurned, withVertex,
@@ -23,7 +23,13 @@ export default function OutlineLayer({
   outline: saved, scale, ink, text, onScreen, handleRadius, native, snap = (point) => point, stale = false, picked = false,
   editable = false, open = false, measured = false, onChange, onRefused, onFirstCorner,
 }) {
-  const [drag, setDrag] = useState(null) // {kind ('corner' | 'arc'), index, pressed, live, outline}
+  const [drag, showDrag] = useState(null) // {kind ('corner' | 'arc'), index, pressed, live, outline}
+  // The same, at once: a quick drag's release comes before its move is drawn
+  const held = useRef(null)
+  const setDrag = (next) => {
+    held.current = next
+    showDrag(next)
+  }
   const outline = drag?.outline ?? saved
   const last = outline.vertices.length - 1
   const sides = outline.segments.map((_, index) => index).filter(index => !(open && index === last))
@@ -54,20 +60,22 @@ export default function OutlineLayer({
       e.currentTarget.setPointerCapture?.(e.pointerId)
     },
     onPointerMove: (e) => {
-      if (!drag) return
+      const now = held.current
+      if (!now) return
       e.stopPropagation()
-      if (!drag.live && Math.hypot(e.clientX - drag.pressed.x, e.clientY - drag.pressed.y) < DRAG_SCREEN_PX) return
+      if (!now.live && Math.hypot(e.clientX - now.pressed.x, e.clientY - now.pressed.y) < DRAG_SCREEN_PX) return
       const point = native(e)
-      setDrag(current => current && {
-        ...current, live: true,
+      setDrag({
+        ...now, live: true,
         outline: kind === 'corner' ? withVertex(saved, index, snap(point, e)) : withBulge(saved, index, bulgeAt(saved, index, point)),
       })
     },
     onPointerUp: (e) => {
-      if (!drag) return
+      const now = held.current
+      if (!now) return
       e.stopPropagation()
       setDrag(null)
-      if (drag.live) hand(drag.outline)
+      if (now.live) hand(now.outline)
       else if (kind === 'corner' && index === 0) onFirstCorner?.()
     },
     onPointerCancel: () => setDrag(null),
