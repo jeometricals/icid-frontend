@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Combine, RotateCw, Ruler, Sparkles } from 'lucide-react'
+import { Combine, MoveDiagonal, RotateCw, Ruler, Sparkles } from 'lucide-react'
 import {
-  createFeature, createFlagOnPage, createSegment, deleteFlag, updateFeature, getContractItems, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
+  confirmFlag, createFeature, createFlagOnPage, createSegment, deleteFlag, updateFeature, getContractItems, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
   listPirFeatures, listPirMatchLines, listPirSegments, putSidewalkStrip, updateFlag,
 } from '../../services/api'
-import { inheritsFrom, newFlagValues } from '../../lib/flags'
+import { awaitsConfirmation, classificationOf } from '../../lib/classification'
+import { isCover, newCoverValues } from '../../lib/covers'
+import { addedFlagValues, inheritsFrom, newFlagValues } from '../../lib/flags'
+import { polygonArea } from '../../lib/flagArea'
+import { flagOutline } from '../../lib/flagGeometry'
+import { arrowProblem, drawnFeet, rectanglesFrom } from '../../lib/measureArrows'
+import { storeMode, storedMode } from '../../lib/sketchView'
 import { applyTemplate, rangeIds, selectionText } from '../../lib/flagTemplates'
 import { isDwu, isSquareFoot, newDwuValues } from '../../lib/dwu'
 import { bundleNumbers } from '../../lib/bundleGeometry'
@@ -12,21 +18,30 @@ import { matchLineCaption, partnerOf } from '../../lib/matchLines'
 import { centreOf, scrollWindowTo, topOf } from '../../lib/pageScroll'
 import { scaleText } from '../../lib/pirs'
 import { isLinearFoot, mostUsedLfItem } from '../../lib/segmentItems'
-import { flagsToFlip, stripFrontageFt, stripProblem } from '../../lib/stripGeometry'
+import { flagsToFlip, overlapArea, stripFrontageFt, stripProblem } from '../../lib/stripGeometry'
 import ConfirmDialog from '../ConfirmDialog'
+import AddFlagPopover from './AddFlagPopover'
+import AddedFlagsQueue from './AddedFlagsQueue'
+import ArrowPopover from './ArrowPopover'
 import BundleModal from './BundleModal'
 import BundlePanel from './BundlePanel'
 import CalibrateControl from './CalibrateControl'
+import CoverPanel from './CoverPanel'
+import CoverPopover from './CoverPopover'
 import CurbControl, { CURB_NO_ROLE, CURB_NO_SCALE } from './CurbControl'
 import DwuPanel from './DwuPanel'
 import FlagPanel from './FlagPanel'
 import FlagsFallbackList from './FlagsFallbackList'
+import MeasureBar from './MeasureBar'
 import SegmentsTable from './SegmentsTable'
 import SegmentPanel from './SegmentPanel'
 import ShapeToolbar from './ShapeToolbar'
 import SketchCanvas from './SketchCanvas'
+import SketchLegend from './SketchLegend'
 import StripControl, { STRIP_NO_ROLE, STRIP_NO_SCALE } from './StripControl'
 import TemplateMenu from './TemplateMenu'
+import ViewControls from './ViewControls'
+import useSketchZoom from './useSketchZoom'
 import Toast from '../Toast'
 
 export const NO_SCALE_REASON = "Set this page's scale (or calibrate) to draw flags."
@@ -36,8 +51,6 @@ export const AI_DETECT_TOOLTIP = 'Available when Vercel Pro is enabled (R1k).'
 export const STRIP_CLEAR_TITLE = 'Clear the sidewalk strip?'
 export const STRIP_CLEAR_MESSAGE = 'The strip is removed. Flags it marked non-assessable stay non-assessable: revert each '
   + 'one in the flag editor if needed.'
-// Two clicks closer than this (page pixels) are one point: a double-click's two clicks, say
-const SAME_POINT_PX = 3
 // After a scroll the workspace makes, how long the page it went to stands before the observer may report another (ms)
 const SETTLE_MS = 250
 // The bundle button's reasons for being disabled (Slice Y4a)
@@ -47,11 +60,13 @@ export const BUNDLE_LINE_READER = 'Bundled with other flags into one measurement
 export const BUNDLE_CROSS_PAGE = 'The flags are on more than one page'
 export const BUNDLE_CORNER_QUADRANT = "Corner-quadrant flags can't be bundled"
 export const BUNDLE_EXISTING = "Existing flags can't be bundled"
+export const BUNDLE_TREE = "Trees can't be bundled"
+export const COVER_CLAIMED = 'is claimed by an approved IDR: unlock that IDR to place a cover on it.'
 
-// Adds a point unless it is on the last (a double-click's second click)
-const withPoint = (current, point) => {
+// Adds a point unless it is on the last, within `same` page pixels (a double-click's second click)
+const withPoint = (current, point, same = 3) => {
   const last = current[current.length - 1]
-  return last && Math.hypot(point.x - last.x, point.y - last.y) < SAME_POINT_PX ? current : [...current, point]
+  return last && Math.hypot(point.x - last.x, point.y - last.y) < same ? current : [...current, point]
 }
 
 /** What a saved strip did, for its toast. */
@@ -130,13 +145,19 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * and B as dimension lines and C as a label (an eye hides them), the flags they claim striped. A writer drags a
  * selected one's handles to reshape it (saved at once, C unchanged); "Reset to auto" over its panel puts back the
  * measurements it had before its first drag (until new ones are typed).
- * Props: pir (id, project_id), pages, writer, stripWriter, bundleWriter (an OE, an RE or an admin: bundles),
+ * Simplified Smart PIR: field mode leaves out assessability, the strip and the overrides, office mode shows them with the
+ * added flags to confirm (ViewControls; kept per user, `defaultMode` until picked). "Add flag" asks what the flag is
+ * where the page is clicked; "Cover" what the cover is, taking one with a size off the flag under it; a selected cover
+ * opens CoverPanel. "Measure" (whoever bundles) draws arrows from corner to corner, each with its measured feet, whose
+ * rectangles fill in the bundle's outline (MeasureBar); they aren't saved. Every page zooms together (useSketchZoom), and
+ * one legend floats over the window (SketchLegend).
+ * Props: userId, defaultMode ('field' | 'office'), pir (id, project_id), pages, writer, stripWriter, bundleWriter (an OE, an RE or an admin: bundles),
  * onPageSaved(page) (a scale calibrated), onRotate(page), onSetScale(page), pageBusy (a page action under way),
  * onImageError, initialFlagId (?flag=), initialPageNumber (?page=), onPageVisible(pageNumber), onOpenIdr(flag).
  */
 export default function SketchWorkspace({
   pir, pages, writer, stripWriter = false, bundleWriter = false, onPageSaved, onRotate, onSetScale, pageBusy = false,
-  onImageError, initialFlagId = null, initialPageNumber = 1, onPageVisible, onOpenIdr,
+  onImageError, initialFlagId = null, initialPageNumber = 1, onPageVisible, onOpenIdr, userId = null, defaultMode = 'office',
 }) {
   const [flags, setFlags] = useState([])
   const [areas, setAreas] = useState([])
@@ -182,6 +203,15 @@ export default function SketchWorkspace({
   // which "Reset to auto" puts back, by flag id
   const [reshaped, setReshaped] = useState({})
 
+  const [pickedMode, setPickedMode] = useState(() => storedMode(userId))
+  const [placing, setPlacing] = useState(null) // {page, point, at, flag, busy}: an added flag or a cover being described
+  const [measuring, setMeasuring] = useState(false)
+  const [arrows, setArrows] = useState([]) // the arrows measured: lib/measureArrows.js
+  const [arrowDraft, setArrowDraft] = useState(null) // {page, from, to, at}: an arrow waiting for its feet
+  const [confirmingFlag, setConfirmingFlag] = useState(null)
+  const office = (pickedMode ?? defaultMode) === 'office'
+
+  const stackRef = useRef(null)
   const blocks = useRef({}) // each page's block, by page number
   const toolbarRef = useRef(null)
   const scrolling = useRef(false) // a scroll this makes is under way: the URL waits for it
@@ -234,20 +264,30 @@ export default function SketchWorkspace({
   // A corner quadrant is measured on its own, never in a bundle (Slice Y5)
   const quadrant = selectedFlags.some(flag => flag.shape === 'corner_quadrant')
   // Nor is an existing flag, which is never billed (pilot sweep #3)
-  const existing = selectedFlags.some(flag => flag.is_existing)
-  const canBundle = selectedFlags.length >= 2 && onePage && !quadrant && !existing
-  const bundleBar = quadrant ? BUNDLE_CORNER_QUADRANT : existing ? BUNDLE_EXISTING : BUNDLE_CROSS_PAGE
+  const existing = selectedFlags.some(flag => classificationOf(flag) === 'existing')
+  const tree = selectedFlags.some(flag => classificationOf(flag) === 'tree')
+  const canBundle = selectedFlags.length >= 2 && onePage && !quadrant && !existing && !tree
+  const bundleBar = quadrant ? BUNDLE_CORNER_QUADRANT : tree ? BUNDLE_TREE : existing ? BUNDLE_EXISTING : BUNDLE_CROSS_PAGE
   const numbers = bundleNumbers(flags)
   const lfItems = contractItems.filter(isLinearFoot)
   const canDrawCurb = writer && scaledPages.length > 0
   const pickedSegment = segments.find(segment => segment.segment_id === selectedSegment) ?? null
   const pickedDwu = features.find(feature => feature.feature_id === selectedFeature && isDwu(feature)) ?? null
+  const pickedCover = features.find(feature => feature.feature_id === selectedFeature && isCover(feature)) ?? null
   const sfItems = contractItems.filter(isSquareFoot)
   const drawingStrip = stripPage !== null
   const calibrating = calibratingPage !== null
   const stripOn = pageOf(stripPage)
   const wouldFlip = drawingStrip && stripPoints.length >= 3
     ? flagsToFlip(stripPoints, flags.filter(flag => flag.pir_page_id === stripPage), stripOn?.scale_px_per_ft) : []
+
+  // How much of a flag lies inside its page's strip, 0 to 1; null without a strip, a scale or a place. A preview only
+  const stripShareOf = (flag) => {
+    const strip = strips[flag.pir_page_id]
+    const outline = flagOutline(flag, pageOf(flag.pir_page_id)?.scale_px_per_ft)
+    const area = polygonArea(outline)
+    return strip && area > 0 ? Math.min(1, overlapArea(outline, strip) / area) : null
+  }
 
   const setSelectedId = (id) => {
     setSelectedIds(id ? [id] : [])
@@ -318,6 +358,12 @@ export default function SketchWorkspace({
     scrollTo(topOf(block, (toolbarRef.current?.offsetHeight ?? 0) + 8), { smooth, pageNumber })
   }, [scrollTo])
 
+  const { zoom, zoomIn, zoomOut, fit, reset } = useSketchZoom({
+    stackRef,
+    roomAbove: () => toolbarRef.current?.offsetHeight ?? 0,
+    onFitted: useCallback(() => scrollToPage(shown.current ?? 1, false), [scrollToPage]),
+  })
+
   // The page in view: the one across a line a third of the way down the window (a thin band; between pages, none, and
   // the last one stands; above the first page, the first)
   useEffect(() => {
@@ -377,7 +423,12 @@ export default function SketchWorkspace({
     setStripPoints([])
   }
 
-  const addCurbPoint = (page, point) => {
+  const stopMeasuring = () => {
+    setMeasuring(false)
+    setArrowDraft(null)
+  }
+
+  const addCurbPoint = (page, point, same) => {
     if (curbPage && curbPage !== page.pir_page_id) {
       setActionError('A curb is drawn on one page: finish this one first.')
       return
@@ -387,7 +438,7 @@ export default function SketchWorkspace({
       return
     }
     setCurbPage(page.pir_page_id)
-    setCurbPoints(current => withPoint(current, point))
+    setCurbPoints(current => withPoint(current, point, same))
   }
 
   const finishCurb = async () => {
@@ -470,6 +521,7 @@ export default function SketchWorkspace({
   }
 
   const startStrip = (page) => {
+    stopMeasuring()
     stopCalibrating()
     cancelCurb()
     setActiveShape(null)
@@ -526,13 +578,71 @@ export default function SketchWorkspace({
       : 'Sidewalk strip cleared.')
   }
 
-  const place = async (page, point) => {
+  // An added flag, of the classification picked
+  const addFlag = async (classification) => {
+    const { page, point } = placing
+    setPlacing(current => ({ ...current, busy: true }))
+    try {
+      const created = await createFlagOnPage(page.pir_page_id, addedFlagValues(classification, point, flags))
+      setFlags(current => [...current, created])
+      setSelectedId(created.id)
+      setToast(awaitsConfirmation(created)
+        ? `Flag #${created.display_order} added: it waits for an OE or an RE to confirm it.` : `Flag #${created.display_order} added.`)
+    } catch (err) {
+      setActionError(`Couldn't add the flag: ${err.message}`)
+    }
+    setPlacing(null)
+  }
+
+  // A cover; one with a size on a flag comes off it, so the flags are read again
+  const addCover = async (type, size) => {
+    const { page, point, flag } = placing
+    setPlacing(current => ({ ...current, busy: true }))
+    try {
+      const created = await createFeature(page.pir_page_id, newCoverValues(type, point, flag, size))
+      setFeatures(current => [...current, created])
+      openFeature(created.feature_id)
+      if (created.area_impact === 'subtract') await refreshFlags()
+      setToast('Cover placed.')
+    } catch (err) {
+      setActionError(`Couldn't place the cover: ${err.message}`)
+    }
+    setPlacing(null)
+  }
+
+  const confirmAdded = async (flag) => {
+    setActionError(null)
+    setConfirmingFlag(flag.id)
+    try {
+      replaceFlag(await confirmFlag(flag.id))
+      setToast(`Flag #${flag.display_order} confirmed: it bills from now on.`)
+    } catch (err) {
+      setActionError(`Couldn't confirm flag #${flag.display_order}: ${err.message}`)
+    }
+    setConfirmingFlag(null)
+  }
+
+  // An arrow drawn: refused when it can't join the others, else its feet are asked for
+  const drawArrow = (page, ends, at) => {
+    const problem = page.scale_px_per_ft == null ? `Page ${page.page_number}: ${NO_SCALE_REASON}`
+      : arrowProblem(arrows, { ...ends, pageId: page.pir_page_id })
+    setActionError(problem)
+    if (!problem) setArrowDraft({ page, ...ends, at })
+  }
+
+  const place = async (page, point, clicked) => {
     if (!canDraw || !activeShape) return
     if (page.scale_px_per_ft == null) {
       setActionError(`Page ${page.page_number}: ${NO_SCALE_REASON}`)
       return
     }
     setActionError(null)
+    if (activeShape === 'add' || activeShape === 'cover') {
+      const { flag } = clicked
+      if (activeShape === 'cover' && flag?.claimed_by_idr_id) setActionError(`Flag #${flag.display_order} ${COVER_CLAIMED}`)
+      else setPlacing({ kind: activeShape, page, point, at: { x: clicked.x, y: clicked.y }, flag, busy: false })
+      return
+    }
     if (activeShape === 'dwu') {
       try {
         const created = await createFeature(page.pir_page_id, newDwuValues(point))
@@ -632,6 +742,7 @@ export default function SketchWorkspace({
       if (e.key === 'Escape') {
         // One thing at a time: calibrating, then an armed shape, then the selection
         if (calibrating) stopCalibrating()
+        else if (measuring) stopMeasuring()
         else if (activeShape) setActiveShape(null)
         else if (!dialogOpen && selectedIds.length > 0) clearSelection()
       } else if (e.key === 'Delete' && writer && selected && !calibrating && !dialogOpen) {
@@ -661,23 +772,26 @@ export default function SketchWorkspace({
     })
 
   const bundleReason = !canBundle ? (selectedFlags.length < 2 ? BUNDLE_SELECT : bundleBar) : undefined
-  const anyMode = calibrating || drawingStrip || drawingCurb
+  const anyMode = calibrating || drawingStrip || drawingCurb || measuring
+  const waiting = flags.filter(awaitsConfirmation).map(flag => ({ flag, pageNumber: pageOf(flag.pir_page_id)?.page_number ?? null }))
 
   return (
     <>
-      <div ref={toolbarRef} data-testid="sketch-toolbar" style={{ scrollbarWidth: 'thin' }}
-        className="sticky top-0 z-20 -mx-2 mb-4 flex flex-nowrap items-center gap-3 overflow-x-auto bg-white px-2 py-2 shadow-sm">
+      <div ref={toolbarRef} data-testid="sketch-toolbar"
+        className="sticky top-0 z-20 -mx-2 mb-4 flex items-center gap-3 bg-white px-2 py-2 shadow-sm">
+        <div style={{ scrollbarWidth: 'thin' }} className="flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-x-auto">
         <ShapeToolbar
           activeShape={activeShape}
-          onPick={(shape) => { stopCalibrating(); cancelStrip(); cancelCurb(); setActiveShape(shape) }}
+          onPick={(shape) => { stopCalibrating(); cancelStrip(); cancelCurb(); setPlacing(null); setActiveShape(shape) }}
           disabled={!canDraw || anyMode}
           disabledReason={writer && scaledPages.length === 0 ? NO_SCALE_REASON : null}
           dwu={writer}
+          office={office}
         />
         <CurbControl
           drawing={drawingCurb}
           points={curbPoints}
-          canDraw={canDrawCurb && !drawingStrip && !calibrating}
+          canDraw={canDrawCurb && !drawingStrip && !calibrating && !measuring}
           disabledReason={!writer ? CURB_NO_ROLE : CURB_NO_SCALE}
           busy={curbBusy}
           type={curbType}
@@ -698,6 +812,23 @@ export default function SketchWorkspace({
             </button>
           </span>
         )}
+        {bundleWriter && (
+          <button type="button" aria-pressed={measuring} disabled={!canDraw || (anyMode && !measuring)}
+            title="Drag arrows from corner to corner and type what you measured: they make a bundle's outline"
+            onClick={() => {
+              if (measuring) stopMeasuring()
+              else {
+                setActiveShape(null)
+                setPlacing(null)
+                setActionError(null)
+                setMeasuring(true)
+              }
+            }}
+            className={`${TOOL_BUTTON} shrink-0 ${measuring ? 'ring-2 ring-rose-600' : ''}`}>
+            <MoveDiagonal className="h-4 w-4 text-rose-700" />
+            <span>Measure</span>
+          </button>
+        )}
         {writer && (
           <TemplateMenu
             count={selectedFlags.length}
@@ -710,12 +841,29 @@ export default function SketchWorkspace({
           />
         )}
         <ComingButton icon={Sparkles} label="Auto-detect with AI" tooltip={AI_DETECT_TOOLTIP} />
+        </div>
+        <ViewControls mode={office ? 'office' : 'field'}
+          onMode={(mode) => { storeMode(userId, mode); setPickedMode(mode); if (mode === 'field') cancelStrip() }}
+          zoom={zoom} onZoomIn={zoomIn} onZoomOut={zoomOut} onFit={fit} onReset={reset} />
       </div>
+
+      {(measuring || arrows.length > 0) && (
+        <MeasureBar arrows={arrows} count={selectedFlags.length} canBundle={canBundle}
+          bundleReason={selectedFlags.length < 2 ? BUNDLE_SELECT : bundleBar}
+          onUndo={() => setArrows(current => current.slice(0, -1))}
+          onClear={() => setArrows([])}
+          onBundle={() => { stopMeasuring(); setBundling(true) }}
+          onDone={() => { stopMeasuring(); setArrows([]) }} />
+      )}
+      {office && !loading && (
+        <AddedFlagsQueue rows={waiting} canConfirm={bundleWriter} busyId={confirmingFlag} onShow={(flag, number) => pick(flag, number)}
+          onConfirm={confirmAdded} />
+      )}
 
       {actionError && <p role="alert" className="text-sm text-red-600 mb-4">{actionError}</p>}
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_20rem] gap-6">
-        <div data-testid="page-stack" className="space-y-8">
+        <div ref={stackRef} data-testid="page-stack" className="min-w-0 space-y-8">
           {pages.map(page => {
             const pageId = page.pir_page_id
             const onIt = (item) => item.pir_page_id === pageId
@@ -744,7 +892,7 @@ export default function SketchWorkspace({
                     page={page}
                     active={calibratingHere}
                     points={calibratingHere ? calibratePoints : []}
-                    disabled={!writer || drawingStrip || drawingCurb || (calibrating && !calibratingHere)}
+                    disabled={!writer || drawingStrip || drawingCurb || measuring || (calibrating && !calibratingHere)}
                     onToggle={() => {
                       if (calibratingHere) stopCalibrating()
                       else {
@@ -761,7 +909,7 @@ export default function SketchWorkspace({
                       onPageSaved(saved)
                     }}
                   />
-                  <StripControl
+                  {office && <StripControl
                     strip={strip}
                     drawing={stripHere}
                     points={stripHere ? stripPoints : []}
@@ -777,10 +925,17 @@ export default function SketchWorkspace({
                     onClear={() => setClearing({ pageId, error: null })}
                     onToggleShown={() => setHiddenStrips(current => (current.includes(pageId)
                       ? current.filter(id => id !== pageId) : [...current, pageId]))}
-                  />
+                  />}
                 </div>
+                {/* A page zoomed past the column scrolls sideways in here; the window scrolls down */}
+                <div className="overflow-x-auto overflow-y-hidden">
                 <SketchCanvas
                   page={page}
+                  zoom={zoom}
+                  office={office}
+                  measuring={measuring}
+                  arrows={arrows.filter(arrow => arrow.pageId === pageId)}
+                  onArrow={(ends, at) => drawArrow(page, ends, at)}
                   flags={pageFlags}
                   areas={areas}
                   features={features.filter(onIt)}
@@ -794,31 +949,31 @@ export default function SketchWorkspace({
                   selectedSegmentId={pickedSegment?.segment_id ?? null}
                   drawingCurb={drawingCurb && (curbPage === null || curbPage === pageId)}
                   curbPoints={curbPage === pageId ? curbPoints : []}
-                  onCurbPoint={(point) => addCurbPoint(page, point)}
+                  onCurbPoint={(point, same) => addCurbPoint(page, point, same)}
                   onCurbFinish={finishCurb}
                   onToggleSelect={toggleSelected}
                   onRangeSelect={rangeSelect}
                   onSelectBundle={bundleWriter ? openBundle : undefined}
                   onSelectSegment={openSegment}
-                  selectedFeatureId={pickedDwu?.feature_id ?? null}
+                  selectedFeatureId={(pickedDwu ?? pickedCover)?.feature_id ?? null}
                   onSelectFeature={openFeature}
                   onChangeFeature={writer ? changeFeature : undefined}
                   activeShape={canDraw && scaled ? activeShape : null}
                   calibrating={calibratingHere}
                   calibratePoints={calibratingHere ? calibratePoints : []}
                   writer={writer}
-                  onPlace={(point) => place(page, point)}
+                  onPlace={(point, clicked) => place(page, point, clicked)}
                   onSelect={setSelectedId}
                   onMove={move}
                   onReshapeQuadrant={writer ? reshapeQuadrant : undefined}
                   onReshapeRefused={setActionError}
                   onCalibratePoint={(point) => setCalibratePoints(current => (current.length < 2 ? [...current, point] : current))}
                   strip={strip}
-                  stripShown={!hiddenStrips.includes(pageId)}
+                  stripShown={office && !hiddenStrips.includes(pageId)}
                   drawingStrip={stripHere}
                   stripPoints={stripHere ? stripPoints : []}
                   tintedIds={stripHere ? wouldFlip.map(flag => flag.id) : []}
-                  onStripPoint={(point) => setStripPoints(current => withPoint(current, point))}
+                  onStripPoint={(point, same) => setStripPoints(current => withPoint(current, point, same))}
                   onStripFinish={finishStrip}
                   matchLines={linesOn(page)}
                   highlightedLineId={highlightedLine}
@@ -826,6 +981,7 @@ export default function SketchWorkspace({
                   onOpenIdr={onOpenIdr}
                   onImageError={onImageError}
                 />
+                </div>
               </section>
             )
           })}
@@ -847,6 +1003,7 @@ export default function SketchWorkspace({
               measurementId={selectedBundle}
               number={numbers[selectedBundle] ?? '?'}
               flags={flags}
+              office={office}
               onChanged={() => { refreshFlags() }}
               onUnbundled={() => { setSelectedBundle(null); refreshFlags(); setToast('Bundle broken up: each flag measured on its own again.') }}
             />
@@ -861,6 +1018,23 @@ export default function SketchWorkspace({
                 setFeatures(current => current.filter(f => f.feature_id !== gone.feature_id))
                 setSelectedFeature(null)
                 setToast('DWU deleted.')
+              }}
+            />
+          ) : pickedCover ? (
+            <CoverPanel
+              key={`${pickedCover.feature_id}:${pickedCover.updated_at}`}
+              feature={pickedCover}
+              flag={flags.find(flag => flag.id === pickedCover.flag_id) ?? null}
+              writer={writer}
+              onSaved={saved => {
+                setFeatures(current => current.map(f => (f.feature_id === saved.feature_id ? saved : f)))
+                refreshFlags()
+              }}
+              onDeleted={gone => {
+                setFeatures(current => current.filter(f => f.feature_id !== gone.feature_id))
+                setSelectedFeature(null)
+                refreshFlags()
+                setToast('Cover deleted.')
               }}
             />
           ) : pickedSegment ? (
@@ -905,6 +1079,10 @@ export default function SketchWorkspace({
                 onSaved={savedFlag}
                 onDelete={remove}
                 onOpenIdr={onOpenIdr}
+                office={office}
+                canOverride={bundleWriter}
+                stripShare={stripShareOf(selected)}
+                onConfirm={confirmAdded}
               />
             </>
           ) : selectedFlags.length >= 2 ? (
@@ -920,7 +1098,8 @@ export default function SketchWorkspace({
 
       {!loading && !loadError && (
         <>
-          <FlagsFallbackList flags={flags} pages={pages} contractItems={contractItems} selectedId={selected?.id ?? null} onPick={pick} />
+          <FlagsFallbackList flags={flags} pages={pages} contractItems={contractItems} selectedId={selected?.id ?? null} onPick={pick}
+            numbers={numbers} office={office} />
           <SegmentsTable segments={segments} pages={pages} contractItems={contractItems} writer={writer}
             onSaved={saved => setSegments(current => current.map(s => (s.segment_id === saved.segment_id ? saved : s)))} />
         </>
@@ -930,9 +1109,11 @@ export default function SketchWorkspace({
         <BundleModal
           page={pageOf(selectedFlags[0]?.pir_page_id) ?? pages[0]}
           flags={selectedFlags}
+          measured={rectanglesFrom(arrows)}
           onClose={() => setBundling(false)}
           onBundled={async (formed) => {
             setBundling(false)
+            setArrows([])
             await refreshFlags()
             openBundle(formed.measurement_id)
             setToast(`Bundle formed: ${formed.members.length} flags.`)
@@ -952,6 +1133,26 @@ export default function SketchWorkspace({
           error={clearing.error}
         />
       )}
+
+      {placing?.kind === 'add' && (
+        <AddFlagPopover at={placing.at} needsConfirming={!bundleWriter} busy={placing.busy} onPick={addFlag} onClose={() => setPlacing(null)} />
+      )}
+      {placing?.kind === 'cover' && (
+        <CoverPopover at={placing.at} flag={placing.flag} busy={placing.busy} onSave={addCover} onClose={() => setPlacing(null)} />
+      )}
+      {arrowDraft && (
+        <ArrowPopover
+          at={arrowDraft.at}
+          side={`${String.fromCharCode(65 + Math.floor(arrows.length / 2))} ${arrows.length % 2 ? 'width' : 'length'}`}
+          drawn={drawnFeet(arrowDraft, arrowDraft.page.scale_px_per_ft)}
+          onSave={(feet) => {
+            setArrows(current => [...current, { pageId: arrowDraft.page.pir_page_id, from: arrowDraft.from, to: arrowDraft.to, feet }])
+            setArrowDraft(null)
+          }}
+          onClose={() => setArrowDraft(null)}
+        />
+      )}
+      <SketchLegend userId={userId} pirId={pir.id} stackRef={stackRef} topRef={toolbarRef} office={office} />
 
       <Toast message={toast} onDone={() => setToast(null)} />
     </>

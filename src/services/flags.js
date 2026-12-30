@@ -7,7 +7,10 @@ import { apiFetch } from './apiClient'
 // (the area in SF, from the shape), reported_quantity (an override, or null), quantity (what counts), is_overridden,
 // quantity_delta_reason, created_at, updated_at, created_by, deleted_at, deleted_by}. sketch_x / sketch_y are in the
 // page's native, unrotated pixels (lib/pageGeometry.js). Reading is for anyone on the project; adding, editing and
-// deleting for anyone on it but a demo user.
+// deleting for anyone on it but a demo user. Simplified Smart PIR: classification ('constructed_4', 'constructed_7',
+// 'existing' or 'tree'), which createFlagOnPage and updateFlag take in place of the thickness and is_existing;
+// added_by_role and added_flag_confirmed (a flag added in the field bills once an OE, an RE or an admin confirms it);
+// is_assessable_override with its _reason, _by_name and _at (an OE's, an RE's or an admin's, null for none).
 
 /**
  * Lists a PIR's live flags across its live pages, by display order. The backend answers 403 for a user who isn't on
@@ -44,6 +47,15 @@ export async function createFlagOnPage(pirPageId, data) {
  */
 export async function updateFlag(flagId, data) {
   const json = await apiFetch(`/v1/flags/${flagId}`, { method: 'PATCH', body: data })
+  return json.data
+}
+
+/**
+ * Confirms a flag an inspector added in the field, so it bills from then on, and returns it. For an OE, an RE or an
+ * admin (403 otherwise); 400 for a flag that wasn't added in the field.
+ */
+export async function confirmFlag(flagId) {
+  const json = await apiFetch(`/v1/flags/${flagId}/confirm`, { method: 'POST' })
   return json.data
 }
 

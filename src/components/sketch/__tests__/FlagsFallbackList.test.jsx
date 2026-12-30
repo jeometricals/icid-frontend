@@ -7,7 +7,7 @@ import { MOCK_CONTRACT_ITEMS } from '../../../test/contractItems'
 const PAGES = [{ pir_page_id: 'page-1', page_number: 1 }, { pir_page_id: 'page-2', page_number: 2 }]
 const flag = (id, extra = {}) => ({
   id, pir_page_id: 'page-1', display_order: 1, shape: 'rectangle', surveyed_thickness: '4in', pay_item_id: null,
-  computed_quantity: 25, reported_quantity: null, ...extra,
+  computed_quantity: 25, reported_quantity: null, surveyed_is_assessable: true, ...extra,
 })
 const FLAGS = [
   flag('b', { pir_page_id: 'page-2', display_order: 1, shape: 'arc', surveyed_thickness: '7in', reported_quantity: 1042.5 }),
@@ -27,11 +27,13 @@ describe('FlagsFallbackList', () => {
   it('lists every flag by page then display order, with the columns of the brief', () => {
     renderList()
     const headings = screen.getAllByRole('columnheader').map(cell => cell.textContent)
-    expect(headings).toEqual(['Page', '#', 'Shape', 'Thickness', 'Pay item', 'Area (computed)', 'Reported'])
+    expect(headings).toEqual(['Page', '#', 'Classification', 'Bundle', 'Shape', 'Pay item', 'Area (computed)', 'Quantity',
+      'Assessable?', 'Added?'])
     expect(bodyRows().map(row => within(row).getAllByRole('cell').map(cell => cell.textContent))).toEqual([
-      ['1', '1', 'Rectangle', '4"', 'Not in the catalog', '25.00 SF', '—'],
-      ['1', '2', 'Rectangle', '4"', `${MOCK_CONTRACT_ITEMS[0].item_no} — ${MOCK_CONTRACT_ITEMS[0].description}`, '25.00 SF', '—'],
-      ['2', '1', 'Arc', '7"', '—', '25.00 SF', '1,042.50 SF'],
+      ['1', '1', 'Constructed 4"', '—', 'Rectangle', 'Not in the catalog', '25.00 SF', '25.00 SF', 'Yes', '—'],
+      ['1', '2', 'Constructed 4"', '—', 'Rectangle', `${MOCK_CONTRACT_ITEMS[0].item_no} — ${MOCK_CONTRACT_ITEMS[0].description}`,
+        '25.00 SF', '25.00 SF', 'Yes', '—'],
+      ['2', '1', 'Constructed 7"', '—', 'Arc', '—', '25.00 SF', '1,042.50 SFreported', 'Yes', '—'],
     ])
   })
 
@@ -56,21 +58,32 @@ describe('FlagsFallbackList', () => {
   })
 })
 
-describe('FlagsFallbackList — Reported for a bundled flag', () => {
-  const cellOf = (row) => within(row).getAllByRole('cell')[6]
+describe('FlagsFallbackList — Simplified Smart PIR', () => {
+  const cellOf = (row, index) => within(row).getAllByRole('cell')[index]
 
-  it('shows the override in black, else a bundled flag\'s share in grey with a badge, else a dash', () => {
-    renderList({ flags: [
-      flag('o', { display_order: 1, bundled: true, quantity: 30, reported_quantity: 30 }),
-      flag('s', { display_order: 2, bundled: true, quantity: 12.34 }),
-      flag('n', { display_order: 3, bundled: false, quantity: 25 }),
+  it('says where a quantity comes from, and gives none for an existing flag or a tree', () => {
+    renderList({ numbers: { m1: 4 }, flags: [
+      flag('o', { display_order: 1, bundled: true, measurement_id: 'm1', quantity: 30, reported_quantity: 30 }),
+      flag('s', { display_order: 2, bundled: true, measurement_id: 'm1', quantity: 12.34 }),
+      flag('n', { display_order: 3, bundled: false, quantity: 24 }),
+      flag('e', { display_order: 4, quantity: 25, is_existing: true }),
+      flag('t', { display_order: 5, quantity: 25, classification: 'tree' }),
     ] })
-    const [override, share, solo] = bodyRows().map(cellOf)
-    expect(override).toHaveTextContent(/^30\.00 SF$/)
-    expect(within(override).queryByText('bundled')).not.toBeInTheDocument()
-    expect(share).toHaveTextContent('12.34 SF')
-    expect(within(share).getByText('bundled')).toBeInTheDocument()
-    expect(share.firstChild).toHaveClass('text-gray-400')
-    expect(solo).toHaveTextContent(/^—$/)
+    expect(bodyRows().map(row => cellOf(row, 7).textContent)).toEqual(['30.00 SFreported', '12.34 SFbundle share', '24.00 SF', '—', '—'])
+    expect(bodyRows().map(row => cellOf(row, 3).textContent)).toEqual(['M4', 'M4', '—', '—', '—'])
+  })
+
+  it('marks an added flag to confirm, and an overridden one', () => {
+    renderList({ flags: [
+      flag('a', { display_order: 1, added_in_field: true, added_flag_confirmed: false }),
+      flag('b', { display_order: 2, added_in_field: true, added_flag_confirmed: true, surveyed_is_assessable: false, is_assessable_override: false }),
+    ] })
+    expect(bodyRows().map(row => cellOf(row, 9).textContent)).toEqual(['to confirm', 'Yes'])
+    expect(cellOf(bodyRows()[1], 8)).toHaveTextContent(/^No\s*overridden$/)
+  })
+
+  it('leaves assessability out in field mode', () => {
+    renderList({ office: false })
+    expect(screen.queryByRole('columnheader', { name: 'Assessable?' })).not.toBeInTheDocument()
   })
 })

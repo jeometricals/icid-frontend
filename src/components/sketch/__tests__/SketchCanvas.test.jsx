@@ -68,10 +68,10 @@ function renderSmart(props = {}) {
 const layer = (name) => screen.getByTestId(name)
 
 describe('SketchCanvas — the SMART PIR layers', () => {
-  it("fills each flag as the DOT report does, and crosses the one that isn't assessable", () => {
+  it("fills each flag by what it is, and crosses the one that isn't assessable", () => {
     renderSmart()
     const fills = ['1', '2', '3'].map(n => screen.getByRole('button', { name: `Flag #${n}` }).dataset.fill)
-    expect(fills).toEqual(['stipple', 'stipple', 'hatch'])
+    expect(fills).toEqual(['stipple', 'stipple', 'tan'])
     // The patterned fills point at the overlay's own patterns
     const fill = screen.getByRole('button', { name: 'Flag #1' }).querySelector('polygon').getAttribute('fill')
     expect(fill).toMatch(/^url\(#sketch-.+-stipple\)$/)
@@ -80,9 +80,9 @@ describe('SketchCanvas — the SMART PIR layers', () => {
     expect(screen.getByRole('button', { name: 'Flag #1' }).querySelector('[data-testid="non-assessable-cross"]')).toBeNull()
   })
 
-  it('draws a new 7" flag white', () => {
+  it('draws a constructed 7" flag tan', () => {
     render(<SketchCanvas page={{ ...PAGE, rotation_deg: 0 }} flags={[{ ...FLAGS[2], surveyed_is_assessable: true }]} />)
-    expect(screen.getByRole('button', { name: 'Flag #3' }).querySelector('polygon')).toHaveAttribute('fill', '#ffffff')
+    expect(screen.getByRole('button', { name: 'Flag #3' }).querySelector('polygon')).toHaveAttribute('fill', '#eed9b0')
   })
 
   it('labels the non-assessable areas A1, A2 in display order, in yellow stripes', () => {
@@ -134,17 +134,14 @@ describe('SketchCanvas — the SMART PIR layers', () => {
     expect(lines[1].querySelector('title')).toHaveTextContent('Granite curb')
   })
 
-  it("puts each flag's number in an orange circle and its defect codes in its middle", () => {
+  it("puts each flag's number in an orange circle, and leaves its defect codes out", () => {
     renderSmart()
     const marks = layer('flag-marks')
     const first = marks.querySelector('[data-flag-marks="f1"]')
     expect(first.querySelector('circle')).toHaveAttribute('fill', '#ea580c')
     expect(first.querySelector('text')).toHaveTextContent('1')
-    const codes = first.querySelector('[data-testid="defect-codes"]')
-    expect(codes).toHaveTextContent('1 6A')
-    expect(codes).toHaveAttribute('x', '100')
-    expect(codes).toHaveAttribute('y', '100')
-    expect(marks.querySelector('[data-flag-marks="f2"] [data-testid="defect-codes"]')).toBeNull()
+    // Defect codes stay in the survey record (Simplified Smart PIR)
+    expect(marks.querySelector('[data-testid="defect-codes"]')).toBeNull()
   })
 
   it('labels each run of same-thickness flags', () => {
@@ -164,13 +161,13 @@ describe('SketchCanvas — the SMART PIR layers', () => {
     layer('features').querySelectorAll('[data-testid="feature"]').forEach(feature => expect(feature).toHaveClass('pointer-events-none'))
   })
 
-  it('fills an existing flag grey and crosses out neither it nor a corner quadrant (pilot sweep #3)', () => {
+  it('fills an existing flag white and crosses out neither it nor a corner quadrant (pilot sweep #3)', () => {
     const flags = [{ ...FLAGS[2], is_existing: true }, { ...FLAGS[0], shape: 'corner_quadrant', surveyed_is_assessable: false,
       dimensions: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 } }]
     renderSmart({ flags })
     const existing = screen.getByRole('button', { name: `Flag #${FLAGS[2].display_order}` })
-    expect(existing.dataset.fill).toBe('existing')
-    expect(existing.querySelector('polygon').getAttribute('fill')).toBe('#e5e7eb')
+    expect(existing.dataset.fill).toBe('white')
+    expect(existing.querySelector('polygon').getAttribute('fill')).toBe('#ffffff')
     expect(existing.querySelector('[data-testid="non-assessable-cross"]')).toBeNull()
     const quadrant = screen.getByRole('button', { name: `Flag #${FLAGS[0].display_order}` })
     expect(quadrant.dataset.fill).toBe('white')
@@ -179,21 +176,12 @@ describe('SketchCanvas — the SMART PIR layers', () => {
     expect(layer('group-labels')).toHaveTextContent('Corner Qd')
   })
 
-  it('shows the legend in the lower-left, unturned, on every page', () => {
-    renderSmart({ page: { ...PAGE, rotation_deg: 90 } })
-    const legend = screen.getByRole('note', { name: 'Sketch legend' })
-    expect(screen.getByTestId('page-box')).not.toContainElement(legend)
-    expect(screen.getByTestId('rotated-page')).toContainElement(legend)
-    expect(legend).toHaveClass('bottom-2', 'left-2')
-    expect(legend).toHaveTextContent('New 4" (assessable)')
-    expect(legend).toHaveTextContent('New 7" (assessable)')
-    expect(legend).not.toHaveTextContent('Existing / non-assessable')
-    const rows = within(legend).getAllByRole('listitem').map(item => item.textContent)
-    // Pilot sweep #3: existing and non-assessable are rows of their own, and the corner quadrant has one
-    expect(rows).toEqual(expect.arrayContaining(['Non-assessable', 'Existing', 'Non-assessable flag',
-      'Corner quadrant (non-assessable)']))
-    expect(legend).toHaveTextContent('Non-assessable area')
-    expect(legend).toHaveTextContent('North')
+  it('draws no cross in field mode, and an unconfirmed added flag dotted', () => {
+    renderSmart({ office: false, flags: [...FLAGS.slice(0, 2), { ...FLAGS[2], added_in_field: true }] })
+    expect(screen.queryByTestId('non-assessable-cross')).not.toBeInTheDocument()
+    const added = screen.getByRole('button', { name: 'Flag #3' })
+    expect(added).toHaveAttribute('data-awaits-confirmation', 'true')
+    expect(added.querySelector('polygon')).toHaveAttribute('stroke-dasharray', '3 4')
   })
 
   it.each(['segments', 'features', 'flag-marks', 'group-labels'])('draws the %s layer of the fixture as before', (name) => {

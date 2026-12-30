@@ -1,36 +1,42 @@
 import { formatArea } from '../../lib/flagArea'
-import { shapeLabel, thicknessLabel } from '../../data/flagEnums'
+import { CLASSIFICATIONS, awaitsConfirmation, classificationOf, isConstructed } from '../../lib/classification'
+import { shapeLabel } from '../../data/flagEnums'
 import { contractItemLabel } from '../ContractItemPicker'
 
 export const EMPTY_TEXT = 'No flags yet.'
 
-/**
- * A flag's Reported cell: its override in black; else, for a bundled flag, its share of the bundle (quantity) in grey
- * with a "bundled" badge; else a dash.
- * Props: flag (reported_quantity, bundled, quantity).
- */
-export function ReportedCell({ flag }) {
-  if (flag.reported_quantity != null) return formatArea(flag.reported_quantity)
-  if (flag.bundled && flag.quantity != null) {
-    return (
-      <span className="text-gray-400" title="Its share of the bundle's measurement">
-        {formatArea(flag.quantity)}
-        <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600">bundled</span>
-      </span>
-    )
-  }
-  return '—'
+// A flag's classification as a chip in its sketch colours
+function ClassificationChip({ flag }) {
+  const { label, color, background } = CLASSIFICATIONS.find(({ value }) => value === classificationOf(flag))
+  return <span className="rounded border px-1.5 py-0.5 text-xs font-medium text-gray-900" style={{ backgroundColor: background, borderColor: color }}>{label}</span>
 }
 
 /**
- * Every flag of a PIR, across all its pages, as a read-only table under the sketch workspace: page, #, shape,
- * thickness, pay item ("item no — description" from the project's contract items), area (computed) and reported
- * (ReportedCell: the override; else a bundled flag's share, grey and badged; else a dash). Clicking a row (or Enter
- * on it) jumps to the flag's page and selects it there; the
- * selected flag's row is highlighted. Nothing here is edited.
- * Props: flags, pages (for each flag's page number), contractItems, selectedId, onPick(flag, pageNumber).
+ * A flag's Quantity cell: what counts for it (its override, its share of its bundle, or its own net area), saying which
+ * when it isn't its own area; a dash for an existing flag or a tree, which never count.
+ * Props: flag.
  */
-export default function FlagsFallbackList({ flags, pages, contractItems, selectedId = null, onPick }) {
+export function QuantityCell({ flag }) {
+  if (!isConstructed(flag)) return '—'
+  const note = flag.reported_quantity != null ? 'reported' : flag.bundled ? 'bundle share' : null
+  return (
+    <>
+      {formatArea(flag.reported_quantity ?? flag.quantity ?? flag.computed_quantity)}
+      {note && <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-700">{note}</span>}
+    </>
+  )
+}
+
+/**
+ * Every flag of a PIR, across all its pages, as a read-only table under the sketch workspace: page, #, classification, the
+ * bundle it is in (M1), shape, pay item ("item no — description" from the project's contract items), area (computed),
+ * quantity (QuantityCell), in office mode whether it is assessable, and whether it was added in the field (dashed until
+ * an OE or an RE confirms it). Clicking a row (or Enter on it) jumps to the flag's page and selects it there; the
+ * selected flag's row is highlighted. Nothing here is edited.
+ * Props: flags, pages (for each flag's page number), contractItems, selectedId, onPick(flag, pageNumber), numbers (each
+ * bundle's, by measurement id), office.
+ */
+export default function FlagsFallbackList({ flags, pages, contractItems, selectedId = null, onPick, numbers = {}, office = true }) {
   const pageNumberOf = (flag) => pages.find(page => page.pir_page_id === flag.pir_page_id)?.page_number ?? null
 
   const payItemText = (flag) => {
@@ -53,7 +59,7 @@ export default function FlagsFallbackList({ flags, pages, contractItems, selecte
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                {['Page', '#', 'Shape', 'Thickness', 'Pay item', 'Area (computed)', 'Reported'].map(heading => (
+                {['Page', '#', 'Classification', 'Bundle', 'Shape', 'Pay item', 'Area (computed)', 'Quantity', ...(office ? ['Assessable?'] : []), 'Added?'].map(heading => (
                   <th key={heading} scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     {heading}
                   </th>
@@ -74,14 +80,26 @@ export default function FlagsFallbackList({ flags, pages, contractItems, selecte
                 >
                   <td className="px-4 py-3 text-sm whitespace-nowrap">{pageNumber ?? '—'}</td>
                   <td className="px-4 py-3 text-sm font-medium whitespace-nowrap">{flag.display_order}</td>
+                  <td className="px-4 py-3 text-sm whitespace-nowrap"><ClassificationChip flag={flag} /></td>
+                  <td className="px-4 py-3 text-sm whitespace-nowrap">{flag.bundled ? `M${numbers[flag.measurement_id] ?? '?'}` : '—'}</td>
                   <td className="px-4 py-3 text-sm whitespace-nowrap">{shapeLabel(flag.shape)}</td>
-                  <td className="px-4 py-3 text-sm whitespace-nowrap">{thicknessLabel(flag.surveyed_thickness)}</td>
                   <td className="px-4 py-3 text-sm">
                     <p className="line-clamp-2 max-w-xs" title={payItemText(flag)}>{payItemText(flag)}</p>
                   </td>
                   <td className="px-4 py-3 text-sm whitespace-nowrap tabular-nums">{formatArea(flag.computed_quantity)}</td>
                   <td className="px-4 py-3 text-sm whitespace-nowrap tabular-nums">
-                    <ReportedCell flag={flag} />
+                    <QuantityCell flag={flag} />
+                  </td>
+                  {office && (
+                    <td className="px-4 py-3 text-sm whitespace-nowrap">
+                      {!isConstructed(flag) ? '—' : flag.surveyed_is_assessable ? 'Yes' : 'No'}
+                      {flag.is_assessable_override != null && <span className="ml-2 text-xs text-gray-600">overridden</span>}
+                    </td>
+                  )}
+                  <td className="px-4 py-3 text-sm whitespace-nowrap">
+                    {!flag.added_in_field ? '—' : awaitsConfirmation(flag)
+                      ? <span className="rounded border border-dashed border-amber-600 px-1.5 py-0.5 text-xs text-amber-800">to confirm</span>
+                      : 'Yes'}
                   </td>
                 </tr>
               ))}

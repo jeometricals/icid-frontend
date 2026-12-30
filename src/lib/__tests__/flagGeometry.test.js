@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { boundsOf, centreOf, flagOutline, shapeOutline, svgPoints } from '../flagGeometry'
 import { distanceBetween, toNativeCoords } from '../pageGeometry'
-import { DEFAULT_DIMENSIONS, newFlagValues, nextDisplayOrder, thicknessColor } from '../flags'
+import { DEFAULT_DIMENSIONS, newFlagValues, nextDisplayOrder } from '../flags'
 import { computeArea, polygonArea } from '../flagArea'
 
 const close = (point, x, y) => {
@@ -102,12 +102,8 @@ describe('a new flag', () => {
     expect(nextDisplayOrder([])).toBe(1)
     expect(newFlagValues('rectangle', { x: 10.123, y: 20 }, [{ display_order: 3 }, { display_order: 7 }])).toEqual({
       display_order: 8, shape: 'rectangle', dimensions: { L: 5, W: 5 }, sketch_x: 10.12, sketch_y: 20, rotation: 0,
-      surveyed_mark: 'number_only', surveyed_is_assessable: true, surveyed_thickness: '4in', added_in_field: false,
+      surveyed_mark: 'number_only', surveyed_is_assessable: true, classification: 'constructed_4', added_in_field: false,
     })
   })
 
-  it('colours a flag by its thickness, grey for an unknown one', () => {
-    expect(thicknessColor('4in')).toBe('#2563eb')
-    expect(thicknessColor('9in')).toBe('#6b7280')
-  })
 })

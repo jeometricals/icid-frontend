@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import FlagPanel, { parseDimensions } from '../FlagPanel'
+import FlagPanel, { CORNER_QUADRANT_EXISTING, parseDimensions } from '../FlagPanel'
 import * as api from '../../../services/api'
 import { MOCK_CONTRACT_ITEMS } from '../../../test/contractItems'
 
@@ -75,16 +75,15 @@ describe('FlagPanel — editing', () => {
     await waitFor(() => expect(sent().at(-1).dimensions.vertices).toHaveLength(4))
   })
 
-  it('saves the rotation, the mark, the thickness and the display order', async () => {
+  it('saves the rotation, the mark and the display order', async () => {
     renderPanel()
     await userEvent.clear(screen.getByLabelText('Rotation (°)'))
     await userEvent.type(screen.getByLabelText('Rotation (°)'), '45')
     await userEvent.click(screen.getByRole('radio', { name: 'Tick' }))
-    await userEvent.click(screen.getByRole('radio', { name: '7"' }))
     await userEvent.clear(screen.getByLabelText('Display order'))
     await userEvent.type(screen.getByLabelText('Display order'), '9')
     await waitFor(() => expect(api.updateFlag).toHaveBeenCalled())
-    expect(Object.assign({}, ...sent())).toEqual({ rotation: 45, surveyed_mark: 'tick', surveyed_thickness: '7in', display_order: 9 })
+    expect(Object.assign({}, ...sent())).toEqual({ rotation: 45, surveyed_mark: 'tick', display_order: 9 })
   })
 
   it('takes the mark away for a flag added in the field, and gives "Number only" back when unticked', async () => {
@@ -104,7 +103,7 @@ describe('FlagPanel — editing', () => {
     expect(api.updateFlag).not.toHaveBeenCalled()
     await userEvent.selectOptions(screen.getByLabelText('Non-assessable reason'), 'hydrant')
     await waitFor(() => expect(sent()).toEqual([
-      { is_existing: false, surveyed_is_assessable: false, surveyed_non_assessable_reason: 'hydrant' }]))
+      { surveyed_is_assessable: false, surveyed_non_assessable_reason: 'hydrant' }]))
   })
 
   it('offers "Outside property line" as a reason (Slice Y1.5)', async () => {
@@ -112,7 +111,7 @@ describe('FlagPanel — editing', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Non-assessable' }))
     await userEvent.selectOptions(screen.getByLabelText('Non-assessable reason'), 'Outside property line')
     await waitFor(() => expect(sent()).toEqual([
-      { is_existing: false, surveyed_is_assessable: false, surveyed_non_assessable_reason: 'outside_property_line' }]))
+      { surveyed_is_assessable: false, surveyed_non_assessable_reason: 'outside_property_line' }]))
   })
 
   it('picks a pay item from the contract items', async () => {
@@ -197,41 +196,110 @@ describe('FlagPanel — a flag an approved IDR claimed', () => {
   })
 })
 
-describe('FlagPanel — classification (pilot sweep #3)', () => {
-  it('offers Assessable, Non-assessable and Existing, the flag\'s own checked', () => {
+describe('FlagPanel — classification (Simplified Smart PIR)', () => {
+  const picker = () => within(screen.getByRole('radiogroup', { name: 'Classification' })).getAllByRole('radio')
+
+  it("offers the four classifications, the flag's own picked", () => {
     renderPanel()
-    const radios = screen.getAllByRole('radio').filter(radio => radio.name === 'flag-classification')
-    expect(radios.map(radio => radio.value)).toEqual(['assessable', 'non_assessable', 'existing'])
-    expect(screen.getByRole('radio', { name: 'Assessable' })).toBeChecked()
+    expect(picker().map(radio => radio.value)).toEqual(['constructed_4', 'constructed_7', 'existing', 'tree'])
+    expect(screen.getByRole('radio', { name: 'Constructed 4"' })).toBeChecked()
   })
 
-  it('marks a flag existing at once, and takes its pay item picker away', async () => {
-    renderPanel({ flag: { ...FLAG, pay_item_id: MOCK_CONTRACT_ITEMS[0].contract_item_id } })
-    await userEvent.click(screen.getByRole('radio', { name: 'Existing' }))
-    await waitFor(() => expect(sent()).toEqual([{ is_existing: true }]))
+  it('sends the classification alone, and shows the pay item the backend swapped with it', async () => {
+    const [before, after] = MOCK_CONTRACT_ITEMS
+    api.updateFlag.mockResolvedValue({ ...FLAG, classification: 'constructed_7', surveyed_thickness: '7in', pay_item_id: after.contract_item_id })
+    renderPanel({ flag: { ...FLAG, pay_item_id: before.contract_item_id } })
+    expect(screen.getByText(new RegExp(before.description.slice(0, 12)))).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('radio', { name: 'Constructed 7"' }))
+    await waitFor(() => expect(sent()).toEqual([{ classification: 'constructed_7' }]))
+    expect(await screen.findByText(new RegExp(after.description.slice(0, 12)))).toBeInTheDocument()
+  })
+
+  it('takes the pay item and the override away from an existing flag and a tree', async () => {
+    renderPanel()
+    await userEvent.click(screen.getByRole('radio', { name: 'Tree' }))
     expect(screen.queryByText('Pay item')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Assessability' })).not.toBeInTheDocument()
     expect(screen.getByText(/never billed or assessed/)).toBeInTheDocument()
   })
 
-  it('shows an existing flag as existing, and brings it back as assessable', async () => {
-    renderPanel({ flag: { ...FLAG, is_existing: true, surveyed_is_assessable: false,
-      surveyed_non_assessable_reason: 'existing_sidewalk' } })
-    expect(screen.getByRole('radio', { name: 'Existing' })).toBeChecked()
-    await userEvent.click(screen.getByRole('radio', { name: 'Assessable' }))
-    await waitFor(() => expect(sent()).toEqual([
-      { is_existing: false, surveyed_is_assessable: true, surveyed_non_assessable_reason: null }]))
+  it('goes back to what the flag was when the backend refuses', async () => {
+    api.updateFlag.mockRejectedValue(Object.assign(new Error('Break up its bundle first'), { status: 422 }))
+    renderPanel()
+    await userEvent.click(screen.getByRole('radio', { name: 'Tree' }))
+    expect(await screen.findByText("Couldn't save the flag: Break up its bundle first")).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Constructed 4"' })).toBeChecked()
+  })
+
+  it("can't change for a claimed flag, or by a reader", () => {
+    const { unmount } = renderPanel({ flag: { ...FLAG, claimed_by_idr_id: 'idr-1', claimed_by_idr_number: '001' } })
+    picker().forEach(radio => expect(radio).toBeDisabled())
+    unmount()
+    renderPanel({ writer: false })
+    picker().forEach(radio => expect(radio).toBeDisabled())
   })
 
   it("doesn't offer an existing flag the corner-quadrant shape", () => {
     renderPanel({ flag: { ...FLAG, is_existing: true, surveyed_is_assessable: false } })
-    const option = within(screen.getByLabelText('Shape'))
-      .getByRole('option', { name: 'Corner quadrant (not for an existing flag)' })
-    expect(option).toBeDisabled()
+    expect(within(screen.getByLabelText('Shape')).getByRole('option', { name: CORNER_QUADRANT_EXISTING })).toBeDisabled()
   })
 
-  it('lets a reader see the classification but not change it', () => {
-    renderPanel({ writer: false })
-    expect(screen.getByRole('radio', { name: 'Existing' })).toBeDisabled()
+  it('keeps "7 inch assessed as 4 inch" in the survey record of a 7 inch flag', async () => {
+    renderPanel({ flag: { ...FLAG, classification: 'constructed_7', surveyed_thickness: '7in' } })
+    await userEvent.click(screen.getByRole('checkbox', { name: '7" assessed as 4"' }))
+    await waitFor(() => expect(sent()).toEqual([{ surveyed_thickness: '7in_as_4in' }]))
+  })
+
+  it('field mode leaves out assessability, the override, the survey and the reported quantity', () => {
+    renderPanel({ office: false, canOverride: true, flag: { ...FLAG, reported_quantity: 30 } })
+    expect(screen.queryByRole('region', { name: 'Assessability' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Survey record')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Reported quantity (SF)')).not.toBeInTheDocument()
+    expect(screen.getByText('Reported quantity: 30.00 SF')).toBeInTheDocument()
+  })
+})
+
+describe('FlagPanel — the override (Simplified Smart PIR)', () => {
+  it('asks an OE for a reason, then overrides', async () => {
+    const { onSaved } = renderPanel({ canOverride: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Override: make it not assessable' }))
+    expect(screen.getByRole('button', { name: 'Save override' })).toBeDisabled()
+    await userEvent.type(screen.getByRole('textbox', { name: /Why is it not assessable/ }), ' City tree root ')
+    await userEvent.click(screen.getByRole('button', { name: 'Save override' }))
+    expect(sent()).toEqual([{ is_assessable_override: false, is_assessable_override_reason: 'City tree root' }])
+    expect(onSaved).toHaveBeenCalled()
+  })
+
+  it('says who overrode it and why, clears it, and locks the survey meanwhile', async () => {
+    renderPanel({ canOverride: true, flag: { ...FLAG, surveyed_is_assessable: false, surveyed_non_assessable_reason: 'other',
+      is_assessable_override: false, is_assessable_override_reason: 'Root', is_assessable_override_by_name: 'Olivia E' } })
+    expect(screen.getByText('Overridden by Olivia E: Root')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Assessable' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear override' }))
+    expect(sent()).toEqual([{ is_assessable_override: null }])
+  })
+
+  it('previews the part inside the strip, or says it is not computed; an inspector sees no override', () => {
+    const { unmount } = renderPanel({ stripShare: 0.824 })
+    expect(screen.getByTestId('strip-share')).toHaveTextContent('82% of it lies inside the sidewalk strip (a preview: it changes no bill)')
+    expect(screen.queryByRole('button', { name: /Override/ })).not.toBeInTheDocument()
+    unmount()
+    renderPanel()
+    expect(screen.getByTestId('strip-share')).toHaveTextContent('not computed')
+  })
+})
+
+describe('FlagPanel — a flag added in the field', () => {
+  it("says it doesn't bill yet, with Confirm for an OE only", async () => {
+    const added = { ...FLAG, added_in_field: true, surveyed_mark: 'none', added_flag_confirmed: false }
+    const onConfirm = vi.fn()
+    const { unmount } = renderPanel({ flag: added, onConfirm })
+    expect(screen.getByText(/doesn't bill until an OE or an RE confirms it/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
+    unmount()
+    renderPanel({ flag: added, onConfirm, canOverride: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    expect(onConfirm).toHaveBeenCalledWith(added)
   })
 })
 
@@ -265,7 +333,7 @@ describe('FlagPanel — a corner quadrant (Slice Y5)', () => {
     expect(screen.getByTestId('corner-quadrant-classification')).toHaveTextContent(`Non-assessable (auto ${item.item_no})`)
     expect(screen.getByTestId('corner-quadrant-automatic')).toHaveTextContent('Non-assessable (automatic)')
     expect(screen.queryByRole('radio', { name: 'Assessable' })).not.toBeInTheDocument()
-    expect(screen.queryByText('Surveyed thickness')).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Classification' })).not.toBeInTheDocument()
   })
 
   it('says automatic while it has no pay item', () => {
@@ -276,8 +344,8 @@ describe('FlagPanel — a corner quadrant (Slice Y5)', () => {
   it('gives the classification back when it becomes another shape', async () => {
     renderPanel({ flag: { ...QUADRANT, surveyed_is_assessable: false, surveyed_non_assessable_reason: 'corner_quadrant' } })
     await userEvent.selectOptions(screen.getByLabelText('Shape'), 'rectangle')
-    expect(screen.getByRole('radio', { name: 'Assessable' })).toBeChecked()
-    expect(screen.getByText('Surveyed thickness')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Constructed 4"' })).toBeChecked()
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Assessable' })).toBeChecked())
   })
 
   it("isn't offered to a bundled flag", () => {

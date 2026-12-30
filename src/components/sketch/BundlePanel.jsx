@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Pencil, Unlink } from 'lucide-react'
 import { getMeasurement, unbundleMeasurement, updateMeasurement } from '../../services/api'
 import { shortDate } from '../../lib/shortDate'
+import { driftText } from '../../lib/bundleGeometry'
 import ConfirmDialog from '../ConfirmDialog'
 import RectanglesEditor, { parseRectangles } from './RectanglesEditor'
 
@@ -28,9 +29,11 @@ function assessmentOf(bundle, flags) {
  * shares and quantities, who formed it and when, whether it needs re-measuring and whether it is frozen. "Mark
  * re-measured" (when it needs it), "Edit outline" (a new outline is the re-measurement; not on a frozen bundle) and
  * "Unbundle" (asked first; disabled with the reason on a frozen bundle).
- * Props: measurementId, number, flags (the PIR's, for the members' numbers), onChanged(measurement), onUnbundled().
+ * A member whose share is over 25% from its first size is named under the table (a warning only). In field mode the
+ * flags' assessment isn't shown.
+ * Props: measurementId, number, flags (the PIR's, for the members' numbers), office, onChanged(measurement), onUnbundled().
  */
-export default function BundlePanel({ measurementId, number, flags, onChanged, onUnbundled }) {
+export default function BundlePanel({ measurementId, number, flags, office = true, onChanged, onUnbundled }) {
   const [bundle, setBundle] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [editing, setEditing] = useState(null) // the outline being typed, or null
@@ -90,7 +93,7 @@ export default function BundlePanel({ measurementId, number, flags, onChanged, o
         <h3 className="text-base font-semibold text-gray-900">Bundle M{number}</h3>
         <p className="text-xs text-gray-600">
           {bundle.members.length} flags · {bundle.surveyed_thickness === '7in' ? '7"' : '4"'}
-          {`, ${assessment}`}
+          {office ? `, ${assessment}` : ''}
           {bundle.created_by_name ? ` · formed by ${bundle.created_by_name}` : ''} {shortDate(bundle.created_at)}
         </p>
         {bundle.frozen && (
@@ -166,6 +169,11 @@ export default function BundlePanel({ measurementId, number, flags, onChanged, o
             ))}
           </tbody>
         </table>
+        {bundle.members.filter(member => member.drift_warning).map(member => (
+          <p key={member.flag_id} className="mt-1 text-xs text-amber-700" data-testid="drift-warning">
+            Flag #{member.display_order}'s share is {driftText(member.drift_pct)}: check the outline.
+          </p>
+        ))}
       </div>
 
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}

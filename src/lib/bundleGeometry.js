@@ -3,10 +3,15 @@
 // and order) so the modal can refuse what the server would; the edge test is a port of the backend's
 // api/services/construction_slabs.py (`abut`, within SLAB_TOLERANCE_FT).
 
+import { classificationOf } from './classification'
+import { computeArea } from './flagArea'
 import { flagOutline } from './flagGeometry'
 
 // How close two edges must lie to count as one, in feet (the backend's SLAB_TOLERANCE_FT)
 export const SLAB_TOLERANCE_FT = 0.1
+// How far a flag's share of a bundle may be from the size it was first saved with before it warns, in percent (the
+// backend's DRIFT_LIMIT_PCT)
+export const DRIFT_LIMIT_PCT = 25
 // How many rectangles an outline takes
 export const MAX_RECTANGLES = 3
 
@@ -79,6 +84,8 @@ export function bundleProblem(flags, scale) {
   if (flags.length < 2) return 'A bundle takes at least two flags'
   if (!scale) return "Set this page's scale first"
   for (const flag of flags) {
+    if (classificationOf(flag) === 'existing') return `${flagName(flag)} is existing: existing flags can't be bundled`
+    if (classificationOf(flag) === 'tree') return `${flagName(flag)} is a tree: trees can't be bundled`
     if (flag.claimed_by_idr_id) return `${flagName(flag)} is claimed by IDR ${flag.claimed_by_idr_number ?? ''}`.trim()
     if (flag.bundled) return `${flagName(flag)} is already in a bundle`
     if (flagOutline(flag, scale).length === 0) return `${flagName(flag)} has no place on the page`
@@ -102,6 +109,26 @@ const cents = (value) => Math.round((value + Number.EPSILON) * 100) / 100
 
 /** An outline's area: each rectangle's L x W to the cent, summed (the backend's outer_area). */
 export const outerArea = (rectangles) => cents(rectangles.reduce((sum, { L, W }) => sum + cents(Number(L) * Number(W)), 0))
+
+/**
+ * The flags whose share of an outline would be more than DRIFT_LIMIT_PCT from the size they were first saved with: a
+ * warning, never a refusal. A flag from before first sizes were kept isn't one.
+ * Takes the flags and the outline's area; returns [{flag, pct}] (pct whole, signed).
+ */
+export function driftedFlags(flags, outline) {
+  const own = flags.reduce((sum, flag) => sum + Number(flag.computed_quantity ?? 0), 0)
+  if (!(own > 0)) return []
+  return flags.flatMap(flag => {
+    const original = flag.original_dimensions
+    const area = original ? computeArea(original.shape, original.dimensions) : null
+    if (!(area > 0)) return []
+    const pct = ((outline * Number(flag.computed_quantity ?? 0)) / own - area) / area * 100
+    return Math.abs(pct) > DRIFT_LIMIT_PCT ? [{ flag, pct: Math.round(pct) }] : []
+  })
+}
+
+/** A drift in words: "31% over the size it was first saved with". */
+export const driftText = (pct) => `${Math.abs(Math.round(pct))}% ${pct > 0 ? 'over' : 'under'} the size it was first saved with`
 
 /**
  * The workspace's bundle numbers: M1, M2, ... per PIR, by each bundle's lowest flag number (display_order). A report

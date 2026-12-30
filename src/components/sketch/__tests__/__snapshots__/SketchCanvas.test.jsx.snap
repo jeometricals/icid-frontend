@@ -277,21 +277,6 @@ exports[`SketchCanvas — the SMART PIR layers > draws the flag-marks layer of t
     >
       1
     </text>
-    <text
-      data-testid="defect-codes"
-      dominant-baseline="central"
-      fill="#111827"
-      font-size="9.9"
-      font-weight="700"
-      paint-order="stroke"
-      stroke="#ffffff"
-      stroke-width="1.375"
-      text-anchor="middle"
-      x="100"
-      y="100"
-    >
-      1 6A
-    </text>
   </g>
   <g
     data-flag-marks="f2"

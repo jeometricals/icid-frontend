@@ -21,7 +21,7 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
 - `src/lib/` — third-party client setup and small utilities. Holds `reportData.js` (shared form-state helpers), `personName.js` (the name to show for a user), `useReportForm.js` (the hook every report page uses for load/save/state), `reviewRoles.js` (which review queues and actions a user gets), `fieldEdits.js` (reading an IDR's edit history: one field's chain, pay-item paths, "revised after return"), `useReviewEditing.js` (whether the user may edit, edit mode, the edit calls), `listOrigin.js` (which list opened an IDR, carried in router state), `returnTo.js` (`readReturnTo` and `withReturnTo`: the IDR report page a site page or its PIR workspace was opened from, in `?returnTo=`), `idrSiteContext.js` (`readIdrContext` and `withIdrContext`: the IDR and report a site page or its PIR workspace was opened from, in `?idrId=&reportId=`, and `siteGeometryRows`: what a site's flags, curb segments and DWUs come to for that IDR; see Imported sites), `dwu.js` (the detectable warning unit template: `newDwuValues`, `dwuArea`, `dwuLabel`, `isSquareFoot`; see PIR pages), `shortDate.js` ("Sep 14" for the admin tables), `formErrors.js` (a failed admin form save split into per-field and general messages), `taskOrders.js` (a task order's delete / un-delete wording and "24 properties"), `properties.js` (a property's, and `siteName`: what a site is called in dialogs and toasts), `pirs.js` (a PIR's, `pirStatus` and `pirStatusFromApi`), `flags.js` (a new flag's defaults and what it inherits, `newFlagValues`, and the thickness colours), `flagTemplates.js` (applying a flag template, Shift-click ranges, the selection count), `cornerQuadrantBoundary.js` (a corner quadrant's polygon, the flags it claims, its overlay and handles; see Flags), `flagGeometry.js` (a flag's outline on its page, in page pixels), `flagGroups.js` (how the sketch dresses a page's flags: each one's fill, the "4\" Conc." / "7\" Conc." runs and the areas' A-labels), `pageGeometry.js` (a PIR page's size on screen at its rotation, and `toNativeCoords`: a pointer's place in the page's native pixels; see PIR pages), `flagArea.js` (a flag's area from its shape, as the backend computes it, and "42.50 SF"), `useUserNames.js` (names for the user ids a page shows: the admin's user list for an admin, the members' list for anyone else, none for a demo user), `payItemFormat.js` (how the pay-item pages, the admin's and Progress, print a quantity, dollars, a unit price and a percent, and `formatFlagQuantity`: a flag quantity to two decimals), `idrFlags.js` (an IDR's flags as the pages word them: a flag's site, amount and sketch link, who may exclude or include one, the claim and release sentences; see IDR flags) and `signatureImage.js` (crops a drawn signature to its ink and turns it into the PNG that is uploaded). Also contains the legacy `supabase.js` — see Known technical debt.
 - `src/data/` — static/mock data (report type definitions, `disciplines.js`: the discipline names the archive filters by, and `propertyTypes.js`: the three property types and their labels, `propertyKinds.js`: the two kinds of site, the boroughs, quadrants and ramp types, with `facingStreetName` and `withoutLeadingZeros`, `flagTemplates.js`: the built-in flag templates, and `flagEnums.js`: a flag's shapes, marks, non-assessable reasons and thicknesses with their labels, and `dspForm.js`: the Daily Site Patrol's checklist items and questions, its blank `report_data` and its save check).
 - `src/test/` — global Vitest + React Testing Library setup (`setup.js`) and shared test helpers: `mockFetch.js`, `users.js` (`TEST_USER`, `DEMO_USER` and `sessionFor`, shaped as the backend returns them), `contractItems.js` (a `getContractItems` response fixture for the pay-item picker) `idrFlags.js` (`idrFlag` and `idrFlagsData`: a `getIdrFlags` response) and `progress.js` (progress rollups shaped on SE384's walkthrough: `PROJECT_PROGRESS`, `TASK_ORDER_PROGRESS`, `EMPTY_PROGRESS`, `progressItem`).
-- `src/components/` — shared UI components (`AppLayout` and its `AppHeader` and `UserMenu`, `ProtectedRoute`, `GoToProjectButton`, modals, attachments, IDR report rows, save / submit controls, and the review pieces: `ReviewToolbar`, `AcceptStage1Modal`, `ReturnCommentModal`, `ReturnNotice`, `StatusBadge`, `IDRNumberBadge`, `IdrTable`, the archive's `ArchiveFilters`, the Progress page's `BudgetCodeCard`, `Bar` and `ProjectFlagProgress`, the flag-progress pieces both Progress views share (`FlagProgressTable`, `UnmappedFlagsNote`) and the task order page's `TaskOrderProgress`, `DownloadFileButton` (the Construction Reports' and the Assessment Summary's downloads), As-Builts & Assessments' `SidewalkAssessmentTab`, the PIR workspace's `TitleBlockEditor`, and the admin pay-items page's `AssessmentRatesCard`, Site Info's `SiteSection`, `PedRampsSection` and `PedrampSiteModal`, `FoldingPanel` (a titled panel that folds), the task order list's `SiteKindBadges`, the ped ramp inspection's `PedRampPhotosSection` and As-Builts & Assessments' `PedrampInspectionReportsTab`, the property page's `RampAttributesSection`, `TaxMapFrontage` and `TaxMapPdfLine`, a site's pay items for an IDR (`SitePayItemsPanel`), the admin import's `SmartPirImportForm` and `BackToReportButton` (the site page's and PIR workspace's "Back to report"; see returnTo)); `src/components/sketch/` holds the PIR sketch workspace (`SketchWorkspace`, `SketchCanvas`, `RotatedPage`, `ShapeToolbar`, `FlagPanel`, `CalibrateControl`, `FlagsFallbackList`, `SegmentsTable`, `DwuPanel`, `TemplateMenu`, and for the Smart PIR drawings `SketchPatterns`, `FeatureGlyph`, `SketchLegend`; see PIR pages and Smart PIR drawings); `src/components/reports/` holds the report-form sections (including `PayItemsSection` and its catalog `PayItemPicker`), the report page shell and the addendums section.
+- `src/components/` — shared UI components (`AppLayout` and its `AppHeader` and `UserMenu`, `ProtectedRoute`, `GoToProjectButton`, modals, attachments, IDR report rows, save / submit controls, and the review pieces: `ReviewToolbar`, `AcceptStage1Modal`, `ReturnCommentModal`, `ReturnNotice`, `StatusBadge`, `IDRNumberBadge`, `IdrTable`, the archive's `ArchiveFilters`, the Progress page's `BudgetCodeCard`, `Bar` and `ProjectFlagProgress`, the flag-progress pieces both Progress views share (`FlagProgressTable`, `UnmappedFlagsNote`) and the task order page's `TaskOrderProgress`, `DownloadFileButton` (the Construction Reports' and the Assessment Summary's downloads), As-Builts & Assessments' `SidewalkAssessmentTab`, the PIR workspace's `TitleBlockEditor`, and the admin pay-items page's `AssessmentRatesCard`, Site Info's `SiteSection`, `PedRampsSection` and `PedrampSiteModal`, `FoldingPanel` (a titled panel that folds), the task order list's `SiteKindBadges`, the ped ramp inspection's `PedRampPhotosSection` and As-Builts & Assessments' `PedrampInspectionReportsTab`, the property page's `RampAttributesSection`, `TaxMapFrontage` and `TaxMapPdfLine`, a site's pay items for an IDR (`SitePayItemsPanel`), the admin import's `SmartPirImportForm` and `BackToReportButton` (the site page's and PIR workspace's "Back to report"; see returnTo)); `src/components/sketch/` holds the PIR sketch workspace (`SketchWorkspace`, `SketchCanvas`, `RotatedPage`, `ShapeToolbar`, `FlagPanel`, `CalibrateControl`, `FlagsFallbackList`, `SegmentsTable`, `DwuPanel`, `TemplateMenu`, for the Simplified Smart PIR `ClassificationPicker`, `OverrideSection`, `AddFlagPopover`, `AddedFlagsQueue`, `CoverPopover`, `CoverPanel`, `MeasureBar`, `ArrowPopover`, `SketchPopover`, `ViewControls` and `useSketchZoom`, and for the Smart PIR drawings `SketchPatterns`, `FeatureGlyph`, `SketchLegend`; see PIR pages and Smart PIR drawings); `src/components/reports/` holds the report-form sections (including `PayItemsSection` and its catalog `PayItemPicker`), the report page shell and the addendums section.
 - Tests live beside the code in `__tests__/` folders (`src/pages/__tests__/`, `src/services/__tests__/`, …).
 
 ## Modularity rules
@@ -980,16 +980,16 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     and the coming tool (Auto-detect with AI); then `SketchCanvas` beside the selected flag's `FlagPanel` (else "Pick a
     shape and click the page to add a flag, or select one to edit it."); under them `FlagsFallbackList`, then
     `SegmentsTable`.
-    - **`ShapeToolbar`**: a toggle per shape (rectangle, trapezoid, right triangle, polygon, arc, corner quadrant) and the thickness
-      legend. Picking one arms it (the cursor is a crosshair over the page) until it is picked again or Esc. Off
+    - **`ShapeToolbar`**: a toggle per shape (rectangle, trapezoid, right triangle, polygon, arc, corner quadrant), then DWU,
+      Add flag and Cover (those two first in field mode). Picking one arms it (the cursor is a crosshair over the page)
+      until it is picked again or Esc. Off
       without a scale ("Set this page's scale (or calibrate) to draw flags.") or while calibrating.
     - **Placing:** a click on empty page with a shape armed POSTs `createFlagOnPage` with `newFlagValues`: the next
       display order, the shape's default dimensions (`DEFAULT_DIMENSIONS`: a 5 × 5 ft rectangle, a 4 / 6 × 5 ft
       trapezoid, 5 × 5 ft legs, a 5 ft square polygon, a half circle of 5 ft radius), centred on the click, rotation
-      0, `number_only`, assessable, `4in`, not added in field. The new flag is selected; the shape stays armed.
+      0, `number_only`, assessable, `constructed_4`, not added in field. The new flag is selected; the shape stays armed.
     - **`SketchCanvas`**: the page (`RotatedPage`) and the SVG overlay. Each flag on the page is its outline
-      stroked in its thickness's colour (`THICKNESS_COLORS`: 4" blue, 7" as 4" amber, 7" red) and filled as the DOT
-      report fills it (see Smart PIR drawings), its display order in an orange circle; the selected one is heavier
+      stroked and filled by its classification (see Simplified Smart PIR), its display order in an orange circle; the selected one is heavier
       and dashed. Clicking a flag selects it; clicking empty page clears the selection
       (or, with a shape armed, places one there). A press on a flag never places a shape, so a just-placed flag can
       be nudged without Esc. Dragging a flag that is already selected, shape armed or not, moves only the overlay; letting go PATCHes `sketch_x` / `sketch_y`
@@ -1051,13 +1051,14 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
         `sketch_y`. A shape the formula refuses (`reshapeProblem`) isn't sent and says so above the pages; Esc puts it
         back. "Reshaped on the sketch. Reset to auto" over its panel PATCHes back the measurements and place it had
         before its first drag; typing new dimensions in its card drops that.
-    - **`FlagPanel`** (`flag`, `contractItems`, `writer`, `onSaved`, `onDelete`; keyed by the flag): display order;
+    - **`FlagPanel`** (`flag`, `contractItems`, `writer`, `onSaved`, `onDelete`, `office`, `canOverride`, ...; keyed by the flag; its
+      order, classification and override: see Simplified Smart PIR): display order;
       shape (a new one starts from its default dimensions, sent with them) and its dimensions (a polygon's vertex
       rows, Add vertex / remove, never fewer than three; an arc's angle in degrees; a corner quadrant's on its card,
       below); rotation (degrees); surveyed
       mark (radios: the four marks that aren't `none`); "Added in field" (sends `none` with it, and "Number only"
-      back when unticked); "Assessable" (unticked, the reason select must be picked before anything is sent);
-      surveyed thickness (radios); pay item (`ContractItemPicker`); the computed area; reported quantity (blank or
+      back when unticked); the survey's assessability (non-assessable waits for its reason before anything is sent);
+      pay item (`ContractItemPicker`); the computed area; reported quantity (blank or
       "Clear override" reverts to the computed area) and quantity delta reason. Each change waits 300 ms
       (`SAVE_DELAY_MS`) for the next and they go in one PATCH; a pending one is sent when another flag is selected.
       Nothing out of range is sent (a hint says why); a refusal reads "Couldn't save the flag: ..." at the top.
@@ -1066,11 +1067,11 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
       page's scale to pixel distance / feet (`setPirPageScale`; the points are native pixels, so the rotation doesn't
       matter). Esc or Cancel leaves it; a refusal stays in the dialog.
     - **`FlagsFallbackList`** (R1b's `FlagsSection`, repurposed): every flag across the pages, read-only, by page
-      then display order: Page, #, Shape, Thickness, Pay item ("item no — description", "—" for none, "Not in the
-      catalog"), Area (computed), Reported. Clicking a row (or Enter) goes to its page (`?page=`) and selects it.
-      No flags reads "No flags yet." **Reported** (`ReportedCell`) is the override in black; else, for a bundled flag,
-      its share of the bundle (`quantity`, which the backend works out from the measurement) in grey with a
-      "bundled" badge; else "—". Nothing stores the share: writing it into `reported_quantity` would make it an
+      then display order: Page, #, Classification, Bundle (M1), Shape, Pay item ("item no — description", "—" for none, "Not in the
+      catalog"), Area (computed), Quantity, Assessable? (office mode), Added?. Clicking a row (or Enter) goes to its page (`?page=`) and selects it.
+      No flags reads "No flags yet." **Quantity** (`QuantityCell`) is the override ("reported"); else, for a bundled flag,
+      its share of the bundle (`quantity`, which the backend works out from the measurement; "bundle share"); else its net
+      area; "—" for an existing flag or a tree. Nothing stores the share: writing it into `reported_quantity` would make it an
       override and freeze it against the remesh. (The SMART sheet's Derived quantity already carries it.)
     - **`SegmentsTable`** (Slice X.1): "Curb segments", every live segment of the PIR (`listPirSegments`, already read),
       by page then as listed: Page, Segment # (1..n), Shape (`segmentTypeLabel`: Concrete curb, Depressed concrete
@@ -1110,26 +1111,22 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
   - **`SketchCanvas` layers**, bottom to top, all but the flags taking no clicks:
     - **Segments:** a polyline per curb run, stroked by type (`SEGMENT_STYLES`: concrete solid, depressed dashed,
       steel-faced heavier blue, its corner dash-dotted, granite dotted, other light dashed).
-    - **Flags**, filled by `flagFill` in `lib/flagGroups.js`: light-blue stipple for a new 4" assessable flag (a 7"
-      assessed as 4" too), white for a new 7", tan hatch for one that isn't assessable, which also gets an X. The
-      patterns are `SketchPatterns`' `<defs>`, ids prefixed per canvas (`useId`), at a fill opacity that leaves the
-      scan visible.
+    - **Flags**, filled by `flagFill` in `lib/flagGroups.js`, by classification (see Simplified Smart PIR); a constructed one
+      that isn't assessable also gets an X, in office mode. The patterns are `SketchPatterns`' `<defs>`, ids prefixed per
+      canvas (`useId`), at a fill opacity that leaves the scan visible.
     - **Non-assessable areas** in yellow stripes, labelled A1, A2, ... at render time (`labelledAreas`: by their
       flag's display order, then their own, across the page); an area whose flag isn't on the page isn't drawn.
     - **Features** (`FeatureGlyph`): a sized one's outline (dashed and whitened for `subtract`, solid for
       `sits_on_top`, a feature's `circle` shape included), then its key symbol at its place: letters for most
       (`FEATURE_LETTERS`: U, MH, FA, M, S, MB, TEL, CD, T, ? for other), a filled dot for a hydrant, a ringed dot
       for a pole, a barred square for a grate, nine purple dots for a detectable warning unit, and its label.
-    - **Flag marks:** the display order in an orange circle at the outline's top-left, and the defect codes
-      ("1 6A") in its middle.
+    - **Flag marks:** the display order in an orange circle at the outline's top-left. Defect codes show only in the
+      panel's survey record.
     - **Group labels** (`thicknessRuns`): "4\" Conc." / "7\" Conc." on each run of consecutive flags (by display
       order) of one slab that touch, a 7" assessed as 4" counting as 7"; a flag joins the run only when it shares an
       edge with a flag already in it (`abut`, within 0.1 ft, as the Construction Report's slabs do), so a flag drawn
       apart starts its own run and never pulls the label away (U1, 2026-10-29); at the middle of the run's bounding box,
       or just under a run of one flag so it stays off that flag's marks.
-  - **`SketchLegend`**, always shown, unturned, in the lower-left of the page (`RotatedPage`'s `frame`): the four
-    fills, the X, the flag-number circle and a north "+". Nothing records which way north is, so the "+" is only
-    in the legend.
   - **The import** is the admin's own page now (see Import Smart PIRs below), not a workspace button: a dev / admin
     tool for seeding and backups, kept out of the site workflow.
   - **The coming tool**, always disabled, its tooltip on the button and a wrapper (a disabled button shows none in
@@ -1137,6 +1134,37 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     Info (each section's disabled "Bulk Upload ..." button).
   - Not used yet: the areas', features' and segments' writes, and the page title block (`GET` / `PUT
     /v1/pir-pages/{id}/annotations`), which only the import sets.
+- **Simplified Smart PIR (Phase 2a).** What a flag is, a sketch that zooms, and tools for the field and the office.
+  - **Classification** (`lib/classification.js`, `ClassificationPicker`): Constructed 4" (blue stipple), Constructed 7" (tan),
+    Existing (white, grey line), Tree (green). The panel's first control, sent alone (`{classification}`); the pay item the
+    backend swaps with it comes back in the answer (only while the flag has the old default or none). Off for a claimed flag;
+    a corner quadrant is classified by the backend; a bundled flag can't become existing or a tree (the refusal shows at the
+    top). A 7" assessed as 4" is Constructed 7", with a tick in the survey record.
+  - **`FlagPanel`**, in order: classification, position (read-only), Shape and size (folded for a bundled flag), computed area,
+    pay item; in office mode then `OverrideSection`, the reported quantity and the folded Survey record (mark, added in
+    field, the survey's assessability and reason, defect codes).
+  - **Field and office mode** (`ViewControls`): office shows assessability (X, table column, override, reported quantity), the
+    strip and the added flags to confirm; field leaves them out. Office is the default for an OE, an RE or an admin, field
+    for anyone else; the pick is kept in localStorage (`{user}:sketch_mode`). A view, not a permission.
+  - **Override** (OE, RE, admin; not on a claimed flag): needs a reason; Clear puts the survey's back. The share of the flag
+    inside the strip is a preview worked out in the browser ("not computed" without a strip): it changes no bill.
+  - **Added flags:** "Add flag", a click, then what it is (`AddFlagPopover`); 5 x 5 ft. An inspector's is dotted and doesn't bill
+    until confirmed (`confirmFlag`), in its panel or in `AddedFlagsQueue`.
+  - **Covers** (`lib/covers.js`, `CoverPopover`, `CoverPanel`): a utility cover, manhole or grate, a `features` row. With a
+    size on a flag it comes off that flag (`subtract`; off a bundle only from 1 SF); without one, or off every flag, a marker.
+    Refused on a claimed flag.
+  - **Measure** (`lib/measureArrows.js`, `MeasureBar`, `ArrowPopover`; whoever bundles): arrows dragged corner to corner, each
+    with its measured feet, a length then a width per rectangle, up to three; they fill in `BundleModal`'s outline and are not
+    saved. An end snaps to a flag's corner within 10 screen px, never over half a foot; Shift turns snapping off.
+  - **Drift:** a bundle whose share takes a flag over 25% from the size it was first saved with says so, in the modal and the
+    bundle's panel; it never blocks, and flags from before 067 have no first size.
+  - **Zoom** (`useSketchZoom`, `lib/sketchView.js`): 25% to 400%, all pages together; 100% fills the column, Fit shows a whole
+    page. Buttons, Ctrl-wheel or pinch (about the pointer), Ctrl + / - / 0 (not with a dialog open). A page
+    wider than its column scrolls sideways in its own box. A drag starts after 4 screen px and handles stay at least 7 px on
+    the screen, whatever the zoom: anything new measured in page pixels must divide by it (`onScreen` in `SketchCanvas`).
+  - **`SketchLegend`:** one for all pages, over the window, so it neither scrolls nor zooms. Dragged by its title bar, snapping
+    to the window's edges, kept per user and PIR (`{user}:{pir}:legend_position`), Reset, and it folds. The Construction
+    Report's KEY is the backend's and is not this.
 - **Import Smart PIRs (admin).** `/admin/import-smart-pirs` (`AdminImportSmartPirsPage`), "Import Smart PIRs
   (Admin)" in the user menu, which only an admin sees. One card, `SmartPirImportForm`: a PIR id (a UUID, checked
   here: "A PIR id is a UUID, ...") and a `.json` file, read and parsed in the browser (a file that isn't JSON reads
@@ -1413,7 +1441,7 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     for anyone on the project, writes for anyone on it but a demo user; R1d's `GET` / `PATCH` / `DELETE
     /v1/pirs/{id}/image` are deprecated and not called)
   - Flags: `GET /v1/pirs/{id}/flags` (across the PIR's pages) · `POST /v1/pir-pages/{id}/flags` ·
-    `GET /v1/flags/{id}` · `PATCH /v1/flags/{id}` · `DELETE /v1/flags/{id}` (a soft delete) (reading for anyone on
+    `POST /v1/flags/{id}/confirm` (an OE, an RE or an admin) · `GET /v1/flags/{id}` · `PATCH /v1/flags/{id}` · `DELETE /v1/flags/{id}` (a soft delete) (reading for anyone on
     the project; adding, editing and deleting for anyone on it but a demo user). Not called: the deprecated `POST
     /v1/pirs/{id}/flags` and the admin's `/admin/soft-delete` and `/admin/undelete`.
   - Smart PIR drawings: `GET /v1/pirs/{id}/features` · `GET /v1/pirs/{id}/segments` ·

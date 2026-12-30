@@ -1,7 +1,7 @@
 // The built-in flag templates (Slice Bulk Measurement A): a saved classification and shape that "Apply template" in the
-// sketch workspace writes onto every selected flag, one PATCH each. Each patch is a flag PATCH body. `is_existing:
-// false` is sent with every one, since the backend forces an existing flag back to non-assessable whatever else is
-// sent. A template never touches a flag's pay item, place, rotation or reported quantity.
+// sketch workspace writes onto every selected flag, one PATCH each. Each patch is a flag PATCH body. The
+// classification swaps a flag's pay item only while it is the old classification's default; a template never touches a
+// pay item somebody picked, nor a flag's place, rotation or reported quantity.
 
 export const BUILTIN_FLAG_TEMPLATES = [
   {
@@ -11,12 +11,11 @@ export const BUILTIN_FLAG_TEMPLATES = [
     patch: {
       shape: 'rectangle',
       dimensions: { L: 5, W: 5 },
-      surveyed_thickness: '4in',
+      classification: 'constructed_4',
       surveyed_mark: 'number_only',
       surveyed_is_assessable: true,
       defect_codes: [],
       surveyed_non_assessable_reason: null,
-      is_existing: false,
     },
   },
   {
@@ -26,12 +25,11 @@ export const BUILTIN_FLAG_TEMPLATES = [
     patch: {
       shape: 'rectangle',
       dimensions: { L: 5, W: 5 },
-      surveyed_thickness: '7in',
+      classification: 'constructed_7',
       surveyed_mark: 'number_only',
       surveyed_is_assessable: true,
       defect_codes: [],
       surveyed_non_assessable_reason: null,
-      is_existing: false,
     },
   },
   {
@@ -41,12 +39,11 @@ export const BUILTIN_FLAG_TEMPLATES = [
     patch: {
       shape: 'rectangle',
       dimensions: { L: 5, W: 5 },
-      surveyed_thickness: '4in',
+      classification: 'constructed_4',
       surveyed_mark: 'cross',
       surveyed_is_assessable: false,
       defect_codes: [],
       surveyed_non_assessable_reason: 'other',
-      is_existing: false,
     },
   },
 ]

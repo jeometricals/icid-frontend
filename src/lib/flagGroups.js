@@ -1,30 +1,29 @@
 // How the sketch dresses a page's flags as the DOT Construction Report does: each flag's fill, the "4" Conc." /
 // "7" Conc." labels on runs of same-thickness flags, and the A-labels of the non-assessable areas
 import { abut } from './bundleGeometry'
+import { classificationOf, isConstructed } from './classification'
 import { boundsOf, flagOutline } from './flagGeometry'
 
 /**
- * A flag's fill on the sketch: 'existing' (light grey) for an existing flag, 'white' for a corner quadrant (no
- * thickness hatch: pilot sweep #3), 'hatch' (tan) for a flag that isn't assessable, 'white' for a new 7" flag, and
- * 'stipple' (light blue) for a new 4" one, a 7" assessed as 4" included.
+ * A flag's fill on the sketch, by its classification (Simplified Smart PIR): 'stipple' (light blue) constructed 4",
+ * 'tan' constructed 7" (a 7" assessed as 4" included), 'white' existing, 'tree' (green) a tree; a corner quadrant is
+ * white too (no thickness: pilot sweep #3). Whether it is assessable shows in the cross, not the fill.
  */
 export function flagFill(flag) {
-  if (flag.is_existing) return 'existing'
   if (flag.shape === 'corner_quadrant') return 'white'
-  if (flag.surveyed_is_assessable === false) return 'hatch'
-  return flag.surveyed_thickness === '7in' ? 'white' : 'stipple'
+  return { constructed_7: 'tan', existing: 'white', tree: 'tree' }[classificationOf(flag)] ?? 'stipple'
 }
 
-/** Whether the sketch crosses a flag out: one surveyed non-assessable, but not a corner quadrant or an existing flag. */
-export const crossedOut = (flag) => flag.surveyed_is_assessable === false && !flag.is_existing
+/** Whether the sketch crosses a flag out: one not assessable, but not a corner quadrant, an existing flag or a tree. */
+export const crossedOut = (flag) => flag.surveyed_is_assessable === false && isConstructed(flag)
   && flag.shape !== 'corner_quadrant'
 
 // The slab a thickness is poured at, for the group labels: a 7" assessed as 4" is still a 7" slab
 const SLAB = { '4in': '4', '7in': '7', '7in_as_4in': '7' }
 // Flags labelled by what they are, each on its own at its middle (pilot sweep #3)
-const OWN_LABELS = { existing: 'Existing', corner_quadrant: 'Corner Qd' }
+const OWN_LABELS = { existing: 'Existing', tree: 'Tree', corner_quadrant: 'Corner Qd' }
 
-const ownKind = (flag) => (flag.is_existing ? 'existing' : flag.shape === 'corner_quadrant' ? 'corner_quadrant' : null)
+const ownKind = (flag) => (!isConstructed(flag) ? classificationOf(flag) : flag.shape === 'corner_quadrant' ? 'corner_quadrant' : null)
 
 export const groupLabel = (slab) => OWN_LABELS[slab] ?? `${slab}" Conc.`
 
@@ -34,7 +33,7 @@ export const groupLabel = (slab) => OWN_LABELS[slab] ?? `${slab}" Conc.`
  * it: lib/bundleGeometry.js's abut, as the Construction Report's slabs do), and a flag of another thickness, one that
  * can't be drawn, or one drawn apart from the run ends it. Each run is {slab, label, flagIds, x, y}: (x, y) is the
  * middle of the run's bounding box, in page pixels, or for a run of one flag just under it, so the label stays off the
- * flag's own number and defect codes. An existing flag ("Existing") and a corner quadrant ("Corner Qd") are each a
+ * flag's own number and defect codes. An existing flag ("Existing"), a tree ("Tree") and a corner quadrant ("Corner Qd") are each a
  * run of their own, labelled at its middle (pilot sweep #3), and end the run before. Returns [] without a scale.
  */
 export function thicknessRuns(flags, scale) {
