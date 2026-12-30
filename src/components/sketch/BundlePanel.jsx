@@ -3,7 +3,9 @@ import { Pencil, Unlink } from 'lucide-react'
 import { getMeasurement, unbundleMeasurement, updateMeasurement } from '../../services/api'
 import { shortDate } from '../../lib/shortDate'
 import { driftText } from '../../lib/bundleGeometry'
+import { isPolygon, outlineBody, outlineProblem, outlineSummary } from '../../lib/polygonOutline'
 import ConfirmDialog from '../ConfirmDialog'
+import OutlineSides from './OutlineSides'
 import RectanglesEditor, { parseRectangles } from './RectanglesEditor'
 
 export const FROZEN_UNBUNDLE = (idr) => `Frozen: a member is claimed by IDR ${idr ?? ''}`.trim()
@@ -31,9 +33,11 @@ function assessmentOf(bundle, flags) {
  * "Unbundle" (asked first; disabled with the reason on a frozen bundle).
  * A member whose share is over 25% from its first size is named under the table (a warning only). In field mode the
  * flags' assessment isn't shown.
- * Props: measurementId, number, flags (the PIR's, for the members' numbers), office, onChanged(measurement), onUnbundled().
+ * A bundle whose outline was drawn on the page (Phase 2b) lists its sides instead, each turned into an arc or a line here
+ * (OutlineSides); its corners and arcs are dragged on the page. Either is the re-measurement, saved at once.
+ * Props: measurementId, number, flags (the PIR's, for the members' numbers), scale (its page's px/ft), office, onChanged(measurement), onUnbundled().
  */
-export default function BundlePanel({ measurementId, number, flags, office = true, onChanged, onUnbundled }) {
+export default function BundlePanel({ measurementId, number, flags, scale = null, office = true, onChanged, onUnbundled }) {
   const [bundle, setBundle] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [editing, setEditing] = useState(null) // the outline being typed, or null
@@ -56,6 +60,7 @@ export default function BundlePanel({ measurementId, number, flags, office = tru
 
   const flagNumber = (id) => flags.find(flag => flag.id === id)?.display_order ?? '?'
   const rectangles = bundle.outer_dimensions?.rectangles ?? []
+  const drawn = isPolygon(bundle)
   const assessment = assessmentOf(bundle, flags)
 
   const save = async (data) => {
@@ -71,6 +76,12 @@ export default function BundlePanel({ measurementId, number, flags, office = tru
     } finally {
       setBusy(false)
     }
+  }
+
+  const saveOutline = (outline) => {
+    const problem = outlineProblem(outline, scale)
+    if (problem) setError(problem)
+    else save(outlineBody(outline))
   }
 
   const unbundle = async () => {
@@ -112,7 +123,7 @@ export default function BundlePanel({ measurementId, number, flags, office = tru
       <div>
         <div className="flex items-center justify-between">
           <h4 className="text-sm font-semibold text-gray-800">Outline</h4>
-          {!editing && (
+          {!editing && !drawn && (
             <span title={bundle.frozen ? FROZEN_UNBUNDLE(bundle.claimed_by_idr_number) : undefined} className="inline-flex">
               <button type="button" disabled={bundle.frozen || busy}
                 onClick={() => setEditing(rectangles.map(({ L, W }) => ({ L: String(L), W: String(W) })))}
@@ -122,7 +133,17 @@ export default function BundlePanel({ measurementId, number, flags, office = tru
             </span>
           )}
         </div>
-        {editing ? (
+        {drawn ? (
+          <>
+            <p className="mt-1 text-sm text-gray-700">{outlineSummary(bundle.outer_dimensions)}</p>
+            {scale && <OutlineSides outline={bundle.outer_dimensions} scale={scale} onChange={saveOutline}
+              disabled={busy || bundle.frozen} />}
+            <p className="mt-1 text-sm font-medium text-gray-700" data-testid="bundle-outer-area">Outer area {sf(bundle.outer_area)}</p>
+            {!bundle.frozen && (
+              <p className="mt-1 text-xs text-gray-600">Drag a corner on the page to move it. Shift-click a side to turn it into an arc, or back.</p>
+            )}
+          </>
+        ) : editing ? (
           <div className="mt-2">
             <RectanglesEditor rectangles={editing} onChange={setEditing} disabled={busy} />
             <div className="mt-2 flex gap-2">

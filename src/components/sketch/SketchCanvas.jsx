@@ -6,11 +6,14 @@ import { boundsOf, centreOf, flagOutline, svgPoints } from '../../lib/flagGeomet
 import { crossedOut, flagFill, labelSize, labelledAreas, thicknessRuns } from '../../lib/flagGroups'
 import { awaitsConfirmation, classificationColor } from '../../lib/classification'
 import { isCover } from '../../lib/covers'
-import { MIN_ARROW_SCREEN_PX, arrowLabel, cornersOf, snapDistance, snapToCorner } from '../../lib/measureArrows'
+import { MIN_ARROW_SCREEN_PX, OUTLINE_SNAP_MAX_FT, arrowLabel, cornersOf, snapDistance, snapToCorner } from '../../lib/measureArrows'
 import { captionPlacement } from '../../lib/matchLines'
 import { bearingOf, dwuHandle, dwuLabel, isDwu, normalDegrees } from '../../lib/dwu'
 import { rotatedSize, toNativeCoords } from '../../lib/pageGeometry'
 import { overlapArea } from '../../lib/stripGeometry'
+import EyeToggle from './EyeToggle'
+import OutlineLayer from './OutlineLayer'
+import { labelPoint, outlineArea, outlineOf } from '../../lib/polygonOutline'
 import {
   SNAP_FT, claimedFlagIds, dragDimensions, framePlacement, handlePoints, isCornerQuadrant, measurementLines,
   placementAfter, reshapeProblem, snapOutline,
@@ -94,7 +97,13 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  *   a double-click finishes it (onStripFinish); the points so far are joined by a dashed red line, on to the pointer,
  *   and the flags it would mark non-assessable (tintedIds) are tinted red.
  * - Bundles (Slice Y4a): each member's outline is stroked in violet over its own, and an "M1" label sits in the middle
- *   of the members' box; clicking the label opens the bundle (onSelectBundle).
+ *   of the members' box; clicking the label opens the bundle (onSelectBundle). One whose outline was drawn (Phase 2b: its
+ *   `outline`) shows that instead (OutlineLayer), dashed while `stale`, its label inside it (lib/polygonOutline.js
+ *   labelPoint) and never under 11 px on the screen; the selected one, unless frozen, can be changed (onChangeOutline(id,
+ *   outline)), its sides' lengths written along it unless its eye hides them.
+ * - While an outline is drawn (tracing), a click anywhere is a corner, pulled onto the nearest flag corner (not with
+ *   Shift held), handed to onTracePoint({point, snapped}, {x, y}); the outline so far (traceOutline) can be adjusted
+ *   (onTraceChange) and a click on its first corner finishes it (onTraceFinish). The length and area on to the pointer show beside it.
  * - Ctrl- or Cmd-click on a flag adds it to the selection, or takes it out (onToggleSelect); Shift-click adds the flags
  *   from the last clicked to this one (onRangeSelect); a plain click selects it alone. Selected flags have a bright blue
  *   rim (SELECTION_INK). Every flag in selectedIds is drawn selected; only a single selected flag (selectedId) is dragged.
@@ -107,7 +116,7 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  * Pointer positions are turned into page pixels with toNativeCoords against the page's on-screen box.
  * Props: matchLines ([{line, caption, partner}], this page's), highlightedLineId, onMatchLineClick; page, flags, areas,
  * features and segments (this page's), selectedId, selectedIds, bundles ([{id, number,
- * flagIds}]), selectedBundleId, selectedSegmentId, drawingCurb, curbPoints, onCurbPoint, onCurbFinish,
+ * flagIds, outline, stale, frozen}]), selectedBundleId, selectedSegmentId, drawingCurb, curbPoints, onCurbPoint, onCurbFinish,
  * onToggleSelect(id), onRangeSelect(id), onSelectBundle(id), onSelectSegment(id), selectedFeatureId, onSelectFeature(id),
  * onChangeFeature(id, changes), activeShape, calibrating,
  * calibratePoints ([{x, y}]), writer, strip (the saved strip's points, or null), stripShown, drawingStrip,
@@ -124,6 +133,7 @@ export default function SketchCanvas({
   onCurbPoint, onCurbFinish, onToggleSelect, onRangeSelect, onSelectBundle, onSelectSegment, selectedFeatureId = null, onSelectFeature,
   onChangeFeature, matchLines = [], highlightedLineId = null, onMatchLineClick, onReshapeQuadrant, onReshapeRefused,
   zoom = 1, office = true, measuring = false, arrows = [], onArrow,
+  tracing = false, traceOutline = null, onTracePoint, onTraceChange, onTraceFinish, onChangeOutline, onOutlineRefused,
 }) {
   const boxRef = useRef(null)
   const [drag, setDrag] = useState(null) // {id, start, origin, at}: a selected flag being moved
@@ -134,7 +144,7 @@ export default function SketchCanvas({
   const [cqDrag, setCqDrag] = useState(null)
   const [arrowDrag, setArrowDrag] = useState(null) // {from, to}: an arrow being drawn
   const [onScreen, setOnScreen] = useState(1) // how many screen pixels a page pixel is
-  const [hiddenMeasures, setHiddenMeasures] = useState([]) // corner quadrants whose measurement overlay is hidden
+  const [hiddenMeasures, setHiddenMeasures] = useState([]) // corner quadrants and bundles whose measurement overlay is hidden
   const tinted = new Set(tintedIds)
   const chosen = new Set(selectedIds ?? (selectedId ? [selectedId] : []))
   const drawingLine = drawingStrip || drawingCurb
@@ -163,7 +173,7 @@ export default function SketchCanvas({
     || Math.hypot(e.clientX - current.pressed.x, e.clientY - current.pressed.y) >= DRAG_SCREEN_PX
   const pressedAt = (e) => ({ x: e.clientX, y: e.clientY })
 
-  const overAll = measuring || activeShape === 'add' || activeShape === 'cover'
+  const overAll = measuring || tracing || activeShape === 'add' || activeShape === 'cover'
   // The flag a point of the page is on, the one drawn last when they overlap; null for none
   const flagAt = (point) => {
     const spot = [{ x: -0.5, y: -0.5 }, { x: 0.5, y: -0.5 }, { x: 0, y: 0.5 }].map(({ x, y }) => ({ x: point.x + x, y: point.y + y }))
@@ -172,9 +182,10 @@ export default function SketchCanvas({
       return outline.length >= 3 && overlapArea(spot, outline) > 0
     }).at(-1) ?? null
   }
-  // An arrow's end: pulled onto the nearest flag corner, unless Shift is held
-  const arrowEnd = (point, e) => (e.shiftKey || !scale ? point
-    : snapToCorner(point, cornersOf(flags, scale), snapDistance(scale, 1 / onScreen)))
+  // An arrow's end or an outline's corner: pulled onto the nearest flag corner, unless Shift is held
+  const arrowEnd = (point, e, maxFt) => (e.shiftKey || !scale ? point
+    : snapToCorner(point, cornersOf(flags, scale), snapDistance(scale, 1 / onScreen, maxFt)))
+  const outlineCorner = (point, e) => arrowEnd(point, e, OUTLINE_SNAP_MAX_FT)
 
   const native = (e) => toNativeCoords(e, boxRef.current.getBoundingClientRect(), page)
 
@@ -249,6 +260,13 @@ export default function SketchCanvas({
       e.currentTarget.setPointerCapture?.(e.pointerId)
       return
     }
+    if (tracing) {
+      const at = outlineCorner(point, e)
+      const from = traceOutline?.vertices.at(-1)
+      if (from && Math.hypot(at.x - from.x, at.y - from.y) * onScreen < SAME_POINT_SCREEN_PX) return
+      onTracePoint?.({ point: at, snapped: cornersOf(flags, scale).some(corner => corner.x === at.x && corner.y === at.y) }, pressedAt(e))
+      return
+    }
     if (drawingStrip) onStripPoint?.(point, SAME_POINT_SCREEN_PX / onScreen)
     else if (drawingCurb) onCurbPoint?.(point, SAME_POINT_SCREEN_PX / onScreen)
     else if (calibrating) onCalibratePoint?.(point)
@@ -281,6 +299,7 @@ export default function SketchCanvas({
 
   const movePointer = (e) => {
     if (drawingLine) setHover(native(e))
+    else if (tracing) setHover(outlineCorner(native(e), e))
     if (arrowDrag) {
       const to = arrowEnd(native(e), e)
       setArrowDrag(current => current && { ...current, to })
@@ -344,7 +363,10 @@ export default function SketchCanvas({
     }
   }
 
-  const crosshair = activeShape || calibrating || drawingLine || measuring
+  const toggleMeasures = (id) => setHiddenMeasures(current => (current.includes(id)
+    ? current.filter(found => found !== id) : [...current, id]))
+
+  const crosshair = activeShape || calibrating || drawingLine || measuring || tracing
   const text = labelSize(scale)
   // A match line's letters and caption: at least a fiftieth of the page across, so a caption reads (and clicks) at a
   // page's fitted size
@@ -703,25 +725,8 @@ export default function SketchCanvas({
                     <g data-dimension="C">{pill(c.label, toPage(c.at))}</g>
                   </g>
                 )}
-                <g
-                  role="button"
-                  aria-label={`${shown ? 'Hide' : 'Show'} the measurements of flag #${flag.display_order}`}
-                  aria-pressed={!shown}
-                  className="cursor-pointer"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => setHiddenMeasures(current => (current.includes(flag.id)
-                    ? current.filter(id => id !== flag.id) : [...current, flag.id]))}
-                >
-                  <circle cx={eye.x} cy={eye.y} r={handleRadius(size * 0.9)} fill="#ffffff" stroke="#6b7280" strokeWidth="1"
-                    vectorEffect="non-scaling-stroke" />
-                  <ellipse cx={eye.x} cy={eye.y} rx={size * 0.55} ry={size * 0.32} fill="none" stroke="#374151"
-                    strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
-                  <circle cx={eye.x} cy={eye.y} r={size * 0.15} fill="#374151" />
-                  {!shown && (
-                    <line x1={eye.x - size * 0.6} y1={eye.y + size * 0.6} x2={eye.x + size * 0.6} y2={eye.y - size * 0.6}
-                      stroke="#374151" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-                  )}
-                </g>
+                <EyeToggle at={eye} size={size} radius={handleRadius(size * 0.9)} shown={shown}
+                  label={`flag #${flag.display_order}`} onToggle={() => toggleMeasures(flag.id)} />
                 {handles && Object.entries(handles).map(([key, at]) => {
                   const point = toPage(at)
                   return (
@@ -784,11 +789,22 @@ export default function SketchCanvas({
             if (members.length === 0) return null
             const box = boundsOf(members.flatMap(({ outline }) => outline))
             const picked = bundle.id === selectedBundleId
-            const size = text * 0.9
+            // A drawn outline (Phase 2b) stands for its members' rings; its label stays inside it, and readable
+            const traced = scale ? bundle.outline : null
+            const size = traced ? Math.max(text * 0.9, 11 / onScreen) : text * 0.9
+            const spot = traced ? labelPoint(traced) : { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
             const label = `M${bundle.number}`
+            const open = picked && !overAll && !drawingLine && !calibrating
+            const measured = open && !hiddenMeasures.includes(bundle.id)
             return (
               <g key={bundle.id} data-bundle-id={bundle.id}>
-                {members.map(({ flag, outline }) => (
+                {traced && (
+                  <OutlineLayer key={JSON.stringify(traced)} outline={traced} scale={scale} ink={BUNDLE_INK} text={text}
+                    onScreen={onScreen} handleRadius={handleRadius} native={native} snap={outlineCorner} stale={bundle.stale}
+                    picked={picked} editable={open && !bundle.frozen && Boolean(onChangeOutline)} measured={measured}
+                    onChange={(next) => onChangeOutline(bundle.id, next)} onRefused={onOutlineRefused} />
+                )}
+                {!traced && members.map(({ flag, outline }) => (
                   <polygon key={flag.id} points={svgPoints(outline)} fill="none" stroke={BUNDLE_INK}
                     strokeWidth={picked ? 4 : 2.5} strokeOpacity="0.85" vectorEffect="non-scaling-stroke"
                     className="pointer-events-none" />
@@ -810,12 +826,16 @@ export default function SketchCanvas({
                   }}
                 >
                   <title>{`Bundle ${label}: ${members.length} flags`}</title>
-                  <rect x={(box.minX + box.maxX) / 2 - size * 1.3} y={(box.minY + box.maxY) / 2 - size * 0.8}
+                  <rect x={spot.x - size * 1.3} y={spot.y - size * 0.8}
                     width={size * 2.6} height={size * 1.6} rx={size * 0.4} fill={BUNDLE_INK}
                     stroke="#ffffff" strokeWidth={picked ? 2 : 1} vectorEffect="non-scaling-stroke" />
-                  <text x={(box.minX + box.maxX) / 2} y={(box.minY + box.maxY) / 2} textAnchor="middle"
+                  <text x={spot.x} y={spot.y} textAnchor="middle"
                     dominantBaseline="central" fontSize={size} fontWeight="700" fill="#ffffff">{label}</text>
                 </g>
+                {traced && open && (
+                  <EyeToggle at={{ x: spot.x + size * 2.4, y: spot.y }} size={size} radius={handleRadius(size * 0.8)} shown={measured}
+                    label={`bundle ${label}`} onToggle={() => toggleMeasures(bundle.id)} />
+                )}
               </g>
             )
           })}
@@ -937,6 +957,30 @@ export default function SketchCanvas({
         {/* Over everything while an arrow, an added flag or a cover is placed: a badge or a label takes no click then */}
         {overAll && (
           <rect data-testid="capture" x="0" y="0" width={page.width_px} height={page.height_px} fill="transparent" />
+        )}
+
+        {tracing && traceOutline && (
+          <g data-testid="outline-drawing">
+            <OutlineLayer outline={traceOutline} scale={scale} ink={BUNDLE_INK} text={text} onScreen={onScreen} open editable measured
+              handleRadius={handleRadius} native={native} snap={outlineCorner} onChange={onTraceChange} onFirstCorner={onTraceFinish} />
+            {hover && (() => {
+              const from = traceOutline.vertices.at(-1)
+              const ahead = outlineOf([...traceOutline.vertices, hover],
+                Object.fromEntries(traceOutline.segments.flatMap(({ bulge }, index) => (bulge ? [[index, bulge]] : []))))
+              const area = ahead.vertices.length >= 3 ? outlineArea(ahead, scale) : null
+              const size = 12 / onScreen
+              return (
+                <g className="pointer-events-none">
+                  <line x1={from.x} y1={from.y} x2={hover.x} y2={hover.y} stroke={BUNDLE_INK} strokeWidth="2" strokeDasharray="6 4"
+                    vectorEffect="non-scaling-stroke" />
+                  <text data-testid="outline-live" x={hover.x + size} y={hover.y - size} fontSize={size} fontWeight="700" fill={BUNDLE_INK}
+                    stroke="#ffffff" strokeWidth={size / 4} paintOrder="stroke">
+                    {`${(Math.hypot(hover.x - from.x, hover.y - from.y) / scale).toFixed(2)} ft${area === null ? '' : ` · ${area.toFixed(2)} SF`}`}
+                  </text>
+                </g>
+              )
+            })()}
+          </g>
         )}
 
         {calibrating && first && (

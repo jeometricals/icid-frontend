@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Combine, MoveDiagonal, RotateCw, Ruler, Sparkles } from 'lucide-react'
+import { Combine, MoveDiagonal, PenTool, RotateCw, Ruler, Sparkles } from 'lucide-react'
 import {
-  confirmFlag, createFeature, createFlagOnPage, createSegment, deleteFlag, updateFeature, getContractItems, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
-  listPirFeatures, listPirMatchLines, listPirSegments, putSidewalkStrip, updateFlag,
+  confirmFlag, createFeature, createFlagOnPage, createSegment, deleteFlag, updateFeature, getContractItems, getMeasurement, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
+  listPirFeatures, listPirMatchLines, listPirSegments, putSidewalkStrip, updateFlag, updateMeasurement,
 } from '../../services/api'
 import { awaitsConfirmation, classificationOf } from '../../lib/classification'
 import { isCover, newCoverValues } from '../../lib/covers'
@@ -14,6 +14,7 @@ import { storeMode, storedMode } from '../../lib/sketchView'
 import { applyTemplate, rangeIds, selectionText } from '../../lib/flagTemplates'
 import { isDwu, isSquareFoot, newDwuValues } from '../../lib/dwu'
 import { bundleNumbers } from '../../lib/bundleGeometry'
+import { MAX_VERTICES, isPolygon, outlineArea, outlineBody, outlineOf, outlineProblem } from '../../lib/polygonOutline'
 import { matchLineCaption, partnerOf } from '../../lib/matchLines'
 import { centreOf, scrollWindowTo, topOf } from '../../lib/pageScroll'
 import { scaleText } from '../../lib/pirs'
@@ -33,6 +34,7 @@ import DwuPanel from './DwuPanel'
 import FlagPanel from './FlagPanel'
 import FlagsFallbackList from './FlagsFallbackList'
 import MeasureBar from './MeasureBar'
+import OutlineBar from './OutlineBar'
 import SegmentsTable from './SegmentsTable'
 import SegmentPanel from './SegmentPanel'
 import ShapeToolbar from './ShapeToolbar'
@@ -61,6 +63,8 @@ export const BUNDLE_CROSS_PAGE = 'The flags are on more than one page'
 export const BUNDLE_CORNER_QUADRANT = "Corner-quadrant flags can't be bundled"
 export const BUNDLE_EXISTING = "Existing flags can't be bundled"
 export const BUNDLE_TREE = "Trees can't be bundled"
+export const DRAW_TITLE = 'Draw the bundle\'s outline on the page, corner by corner'
+export const FEW_CORNERS = 'An outline takes three corners or more.'
 export const COVER_CLAIMED = 'is claimed by an approved IDR: unlock that IDR to place a cover on it.'
 
 // Adds a point unless it is on the last, within `same` page pixels (a double-click's second click)
@@ -149,7 +153,11 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * added flags to confirm (ViewControls; kept per user, `defaultMode` until picked). "Add flag" asks what the flag is
  * where the page is clicked; "Cover" what the cover is, taking one with a size off the flag under it; a selected cover
  * opens CoverPanel. "Measure" (whoever bundles) draws arrows from corner to corner, each with its measured feet, whose
- * rectangles fill in the bundle's outline (MeasureBar); they aren't saved. Every page zooms together (useSketchZoom), and
+ * rectangles fill in the bundle's outline (MeasureBar); they aren't saved. "Draw outline" (Phase 2b) draws the selected
+ * flags' outline on their page: each click a corner, its side's measured length asked for (what is drawn, to begin with)
+ * unless both its ends are flags' corners; Shift-click makes a side an arc; Enter opens BundleModal with it, Esc drops it.
+ * Selecting a bundle drawn that way lets its corners and arcs be dragged, saved at once (updateMeasurement); it is dashed
+ * while it needs re-measuring. Outlines are read for those who bundle; anyone else sees the members' rings. Every page zooms together (useSketchZoom), and
  * one legend floats over the window (SketchLegend).
  * Props: userId, defaultMode ('field' | 'office'), pir (id, project_id), pages, writer, stripWriter, bundleWriter (an OE, an RE or an admin: bundles),
  * onPageSaved(page) (a scale calibrated), onRotate(page), onSetScale(page), pageBusy (a page action under way),
@@ -208,6 +216,12 @@ export default function SketchWorkspace({
   const [measuring, setMeasuring] = useState(false)
   const [arrows, setArrows] = useState([]) // the arrows measured: lib/measureArrows.js
   const [arrowDraft, setArrowDraft] = useState(null) // {page, from, to, at}: an arrow waiting for its feet
+  const [measurements, setMeasurements] = useState({}) // the bundles as last read (whoever bundles), by id
+  const [outlineRound, setOutlineRound] = useState(0) // bumped when a bundle changed on the page: read and shown afresh
+  // An outline being drawn: {pageId, flagIds, points: [{x, y, snapped}], arcs: {side index: bulge}}; null for none
+  const [tracing, setTracing] = useState(null)
+  const [cornerDraft, setCornerDraft] = useState(null) // {point, at, drawn}: a corner waiting for its side's length
+  const [traced, setTraced] = useState(null) // {pageId, flagIds, outline}: drawn, waiting for "Bundle"
   const [confirmingFlag, setConfirmingFlag] = useState(null)
   const office = (pickedMode ?? defaultMode) === 'office'
 
@@ -253,6 +267,23 @@ export default function SketchWorkspace({
       .finally(() => { if (!ignore) setLoading(false) })
     return () => { ignore = true }
   }, [pir.id, pir.project_id, attempt])
+
+  // The bundles' outlines, for whoever bundles: read when a bundle comes, goes or one of its flags changes
+  const bundledKey = JSON.stringify(flags.filter(flag => flag.bundled).map(flag => [flag.measurement_id, flag.id, flag.shape,
+    flag.dimensions, flag.surveyed_thickness, flag.pay_item_id, flag.computed_quantity, flag.net_quantity]))
+  useEffect(() => {
+    if (!bundleWriter) return undefined
+    let ignore = false
+    const ids = [...new Set(flags.filter(flag => flag.bundled).map(flag => flag.measurement_id))]
+    Promise.all(ids.map(async id => {
+      try {
+        return [id, await getMeasurement(id)]
+      } catch {
+        return [id, null] // its members' rings are drawn
+      }
+    })).then(found => { if (!ignore) setMeasurements(Object.fromEntries(found.filter(([, bundle]) => bundle))) })
+    return () => { ignore = true }
+  }, [bundledKey, bundleWriter, outlineRound]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const pageOf = (id) => pages.find(page => page.pir_page_id === id) ?? null
   const scaledPages = pages.filter(page => page.scale_px_per_ft != null)
@@ -428,6 +459,106 @@ export default function SketchWorkspace({
     setArrowDraft(null)
   }
 
+  const stopTracing = () => {
+    setTracing(null)
+    setCornerDraft(null)
+  }
+  // Leaves whatever is being drawn, placed or measured, for another tool to start
+  const leaveModes = () => {
+    stopCalibrating()
+    cancelStrip()
+    cancelCurb()
+    stopMeasuring()
+    stopTracing()
+    setActiveShape(null)
+    setPlacing(null)
+  }
+
+  // The selected flags' outline, drawn on their page
+  const startTracing = () => {
+    const page = pageOf(selectedFlags[0]?.pir_page_id)
+    if (page?.scale_px_per_ft == null) {
+      setActionError(`Page ${page?.page_number ?? ''}: ${NO_SCALE_REASON}`)
+      return
+    }
+    leaveModes()
+    setBundling(false)
+    setArrows([])
+    setTraced(null)
+    setActionError(null)
+    setTracing({ pageId: page.pir_page_id, flagIds: selectedFlags.map(flag => flag.id), points: [], arcs: {} })
+  }
+  const traceOutline = tracing?.points.length > 0 ? outlineOf(tracing.points, tracing.arcs) : null
+  const addCorner = (corner) => setTracing(current => current && { ...current, points: [...current.points, corner] })
+  // A corner clicked: the first, or one with a flag's corner at both ends of its side, stands; else its length is asked for
+  const traceCorner = (page, { point, snapped }, at) => {
+    if (cornerDraft) return
+    const from = tracing.points.at(-1)
+    if (tracing.points.length >= MAX_VERTICES) {
+      setToast(`An outline takes at most ${MAX_VERTICES} corners.`)
+    } else if (!from || (snapped && from.snapped)) addCorner({ ...point, snapped })
+    else setCornerDraft({ point: { ...point, snapped }, at, drawn: drawnFeet({ from, to: point }, page.scale_px_per_ft) })
+  }
+  // The length measured: the corner moves along its side to it; left as drawn, it stays where it was clicked
+  const measureCorner = (feet) => {
+    const { point, drawn } = cornerDraft
+    const from = tracing.points.at(-1)
+    const scale = pageOf(tracing.pageId).scale_px_per_ft
+    const length = Math.hypot(point.x - from.x, point.y - from.y)
+    const reach = (feet * scale) / length
+    addCorner(feet === drawn ? point
+      : { x: from.x + (point.x - from.x) * reach, y: from.y + (point.y - from.y) * reach, snapped: false })
+    setCornerDraft(null)
+  }
+  const changeTrace = (outline) => setTracing(current => current && {
+    ...current,
+    points: outline.vertices.map((vertex, index) => {
+      const before = current.points[index]
+      return { ...vertex, snapped: before.snapped && Math.hypot(vertex.x - before.x, vertex.y - before.y) < 0.001 }
+    }),
+    arcs: Object.fromEntries(outline.segments.flatMap(({ bulge }, index) => (bulge ? [[index, bulge]] : []))),
+  })
+  const undoCorner = () => setTracing(current => {
+    const points = current.points.slice(0, -1)
+    return { ...current, points, arcs: Object.fromEntries(Object.entries(current.arcs).filter(([side]) => Number(side) < points.length - 1)) }
+  })
+  const finishTracing = () => {
+    if (cornerDraft) return
+    if (tracing.points.length < 3) {
+      setToast(FEW_CORNERS)
+      return
+    }
+    const problem = outlineProblem(traceOutline, pageOf(tracing.pageId).scale_px_per_ft)
+    setActionError(problem)
+    if (problem) return
+    setTraced({ pageId: tracing.pageId, flagIds: tracing.flagIds, outline: traceOutline })
+    setSelectedIds(tracing.flagIds)
+    stopTracing()
+    setBundling(true)
+  }
+  // A bundle's outline changed on the page: shown at once, saved, put back when refused
+  const changeOutline = async (id, outline) => {
+    const before = measurements[id]
+    const put = (bundle) => setMeasurements(current => ({ ...current, [id]: bundle }))
+    setActionError(null)
+    put({ ...before, outer_dimensions: outline })
+    try {
+      put(await updateMeasurement(id, outlineBody(outline)))
+      setOutlineRound(round => round + 1)
+      await refreshFlags()
+    } catch (err) {
+      put(before)
+      setActionError(`Couldn't change bundle M${numbers[id] ?? '?'}'s outline: ${err.message}`)
+    }
+  }
+  const outlineOn = (id) => (isPolygon(measurements[id]) ? {
+    outline: measurements[id].outer_dimensions, stale: measurements[id].needs_remeasure, frozen: measurements[id].frozen,
+  } : {})
+  const selectedPageId = selectedFlags[0]?.pir_page_id
+  // A drawn outline is kept while the flags it was drawn for are the ones selected
+  const drawnFor = traced && traced.flagIds.length === selectedIds.length && traced.flagIds.every(id => selectedIds.includes(id))
+    ? traced.outline : null
+
   const addCurbPoint = (page, point, same) => {
     if (curbPage && curbPage !== page.pir_page_id) {
       setActionError('A curb is drawn on one page: finish this one first.')
@@ -521,10 +652,7 @@ export default function SketchWorkspace({
   }
 
   const startStrip = (page) => {
-    stopMeasuring()
-    stopCalibrating()
-    cancelCurb()
-    setActiveShape(null)
+    leaveModes()
     setActionError(null)
     setStripPoints([])
     setStripPage(page.pir_page_id)
@@ -733,6 +861,13 @@ export default function SketchWorkspace({
         else finishStrip()
         return
       }
+      if (tracing && (e.key === 'Escape' || e.key === 'Enter')) {
+        if (dialogOpen) return
+        e.preventDefault()
+        if (e.key === 'Escape') stopTracing()
+        else finishTracing()
+        return
+      }
       if (drawingCurb && (e.key === 'Escape' || e.key === 'Enter')) {
         e.preventDefault()
         if (e.key === 'Escape') cancelCurb()
@@ -772,7 +907,7 @@ export default function SketchWorkspace({
     })
 
   const bundleReason = !canBundle ? (selectedFlags.length < 2 ? BUNDLE_SELECT : bundleBar) : undefined
-  const anyMode = calibrating || drawingStrip || drawingCurb || measuring
+  const anyMode = calibrating || drawingStrip || drawingCurb || measuring || Boolean(tracing)
   const waiting = flags.filter(awaitsConfirmation).map(flag => ({ flag, pageNumber: pageOf(flag.pir_page_id)?.page_number ?? null }))
 
   return (
@@ -782,7 +917,7 @@ export default function SketchWorkspace({
         <div style={{ scrollbarWidth: 'thin' }} className="flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-x-auto">
         <ShapeToolbar
           activeShape={activeShape}
-          onPick={(shape) => { stopCalibrating(); cancelStrip(); cancelCurb(); setPlacing(null); setActiveShape(shape) }}
+          onPick={(shape) => { leaveModes(); setActiveShape(shape) }}
           disabled={!canDraw || anyMode}
           disabledReason={writer && scaledPages.length === 0 ? NO_SCALE_REASON : null}
           dwu={writer}
@@ -791,7 +926,7 @@ export default function SketchWorkspace({
         <CurbControl
           drawing={drawingCurb}
           points={curbPoints}
-          canDraw={canDrawCurb && !drawingStrip && !calibrating && !measuring}
+          canDraw={canDrawCurb && !drawingStrip && !calibrating && !measuring && !tracing}
           disabledReason={!writer ? CURB_NO_ROLE : CURB_NO_SCALE}
           busy={curbBusy}
           type={curbType}
@@ -799,7 +934,7 @@ export default function SketchWorkspace({
           payItemId={curbPayItem ?? null}
           onPayItem={setCurbPayItem}
           lfItems={lfItems}
-          onStart={() => { stopCalibrating(); cancelStrip(); setActiveShape(null); setActionError(null); setCurbPoints([]); setCurbPage(null); setDrawingCurb(true) }}
+          onStart={() => { leaveModes(); setActionError(null); setDrawingCurb(true) }}
           onFinish={finishCurb}
           onCancel={cancelCurb}
         />
@@ -818,8 +953,7 @@ export default function SketchWorkspace({
             onClick={() => {
               if (measuring) stopMeasuring()
               else {
-                setActiveShape(null)
-                setPlacing(null)
+                leaveModes()
                 setActionError(null)
                 setMeasuring(true)
               }
@@ -828,6 +962,16 @@ export default function SketchWorkspace({
             <MoveDiagonal className="h-4 w-4 text-rose-700" />
             <span>Measure</span>
           </button>
+        )}
+        {bundleWriter && (
+          <span title={bundleReason ?? DRAW_TITLE} className="inline-flex shrink-0">
+            <button type="button" aria-pressed={Boolean(tracing)} disabled={!tracing && (!canBundle || anyMode)}
+              title={bundleReason ?? DRAW_TITLE} onClick={() => (tracing ? stopTracing() : startTracing())}
+              className={`${TOOL_BUTTON} ${tracing ? 'ring-2 ring-violet-600' : ''}`}>
+              <PenTool className="h-4 w-4 text-violet-600" />
+              <span className="whitespace-nowrap">Draw outline</span>
+            </button>
+          </span>
         )}
         {writer && (
           <TemplateMenu
@@ -854,6 +998,11 @@ export default function SketchWorkspace({
           onClear={() => setArrows([])}
           onBundle={() => { stopMeasuring(); setBundling(true) }}
           onDone={() => { stopMeasuring(); setArrows([]) }} />
+      )}
+      {tracing && (
+        <OutlineBar count={tracing.points.length}
+          area={traceOutline && tracing.points.length >= 3 ? outlineArea(traceOutline, pageOf(tracing.pageId).scale_px_per_ft) : null}
+          onUndo={undoCorner} onFinish={finishTracing} onCancel={stopTracing} />
       )}
       {office && !loading && (
         <AddedFlagsQueue rows={waiting} canConfirm={bundleWriter} busyId={confirmingFlag} onShow={(flag, number) => pick(flag, number)}
@@ -892,14 +1041,11 @@ export default function SketchWorkspace({
                     page={page}
                     active={calibratingHere}
                     points={calibratingHere ? calibratePoints : []}
-                    disabled={!writer || drawingStrip || drawingCurb || measuring || (calibrating && !calibratingHere)}
+                    disabled={!writer || drawingStrip || drawingCurb || measuring || Boolean(tracing) || (calibrating && !calibratingHere)}
                     onToggle={() => {
                       if (calibratingHere) stopCalibrating()
                       else {
-                        setActiveShape(null)
-                        cancelStrip()
-                        cancelCurb()
-                        setCalibratePoints([])
+                        leaveModes()
                         setCalibratingPage(pageId)
                       }
                     }}
@@ -936,6 +1082,13 @@ export default function SketchWorkspace({
                   measuring={measuring}
                   arrows={arrows.filter(arrow => arrow.pageId === pageId)}
                   onArrow={(ends, at) => drawArrow(page, ends, at)}
+                  tracing={tracing?.pageId === pageId}
+                  traceOutline={tracing?.pageId === pageId ? traceOutline : null}
+                  onTracePoint={(corner, at) => traceCorner(page, corner, at)}
+                  onTraceChange={changeTrace}
+                  onTraceFinish={finishTracing}
+                  onChangeOutline={bundleWriter && writer ? changeOutline : undefined}
+                  onOutlineRefused={(problem) => setActionError(`The outline stays as it was: ${problem}`)}
                   flags={pageFlags}
                   areas={areas}
                   features={features.filter(onIt)}
@@ -944,6 +1097,7 @@ export default function SketchWorkspace({
                   selectedIds={selectedIds}
                   bundles={Object.entries(numbers).map(([id, number]) => ({
                     id, number, flagIds: pageFlags.filter(flag => flag.bundled && flag.measurement_id === id).map(flag => flag.id),
+                    ...outlineOn(id),
                   })).filter(bundle => bundle.flagIds.length > 0)}
                   selectedBundleId={selectedBundle}
                   selectedSegmentId={pickedSegment?.segment_id ?? null}
@@ -999,12 +1153,13 @@ export default function SketchWorkspace({
             </div>
           ) : selectedBundle && bundleWriter ? (
             <BundlePanel
-              key={selectedBundle}
+              key={`${selectedBundle}:${outlineRound}`}
               measurementId={selectedBundle}
               number={numbers[selectedBundle] ?? '?'}
               flags={flags}
               office={office}
-              onChanged={() => { refreshFlags() }}
+              scale={pageOf(flags.find(flag => flag.measurement_id === selectedBundle)?.pir_page_id)?.scale_px_per_ft ?? null}
+              onChanged={(saved) => { setMeasurements(current => ({ ...current, [saved.measurement_id]: saved })); refreshFlags() }}
               onUnbundled={() => { setSelectedBundle(null); refreshFlags(); setToast('Bundle broken up: each flag measured on its own again.') }}
             />
           ) : pickedDwu ? (
@@ -1107,13 +1262,16 @@ export default function SketchWorkspace({
 
       {bundling && (
         <BundleModal
-          page={pageOf(selectedFlags[0]?.pir_page_id) ?? pages[0]}
+          page={pageOf(selectedPageId) ?? pages[0]}
           flags={selectedFlags}
           measured={rectanglesFrom(arrows)}
+          drawn={drawnFor}
+          onDraw={startTracing}
           onClose={() => setBundling(false)}
           onBundled={async (formed) => {
             setBundling(false)
             setArrows([])
+            setTraced(null)
             await refreshFlags()
             openBundle(formed.measurement_id)
             setToast(`Bundle formed: ${formed.members.length} flags.`)
@@ -1143,13 +1301,23 @@ export default function SketchWorkspace({
       {arrowDraft && (
         <ArrowPopover
           at={arrowDraft.at}
-          side={`${String.fromCharCode(65 + Math.floor(arrows.length / 2))} ${arrows.length % 2 ? 'width' : 'length'}`}
+          title={`Rectangle ${String.fromCharCode(65 + Math.floor(arrows.length / 2))} ${arrows.length % 2 ? 'width' : 'length'}`}
           drawn={drawnFeet(arrowDraft, arrowDraft.page.scale_px_per_ft)}
           onSave={(feet) => {
             setArrows(current => [...current, { pageId: arrowDraft.page.pir_page_id, from: arrowDraft.from, to: arrowDraft.to, feet }])
             setArrowDraft(null)
           }}
           onClose={() => setArrowDraft(null)}
+        />
+      )}
+      {cornerDraft && (
+        <ArrowPopover
+          at={cornerDraft.at}
+          title={`Side ${tracing.points.length}`}
+          drawn={cornerDraft.drawn}
+          start={cornerDraft.drawn.toFixed(2)}
+          onSave={measureCorner}
+          onClose={() => setCornerDraft(null)}
         />
       )}
       <SketchLegend userId={userId} pirId={pir.id} stackRef={stackRef} topRef={toolbarRef} office={office} />
