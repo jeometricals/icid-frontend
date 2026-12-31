@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { format, parseISO } from 'date-fns'
 import { RefreshCw } from 'lucide-react'
 import { refreshTaxMap } from '../services/api'
-import { frontageText, taxMapSourceLabel } from '../lib/taxMap'
+import { frontageText, taxMapSourceLabel, taxMapWhen } from '../lib/taxMap'
 
 export const UNAVAILABLE = 'unavailable'
 
@@ -19,9 +18,7 @@ export default function TaxMapFrontage({ property, admin, onRefreshed }) {
 
   const frontage = frontageText(property.tax_map_frontage_ft)
   const source = taxMapSourceLabel(property.tax_map_source)
-  const when = property.tax_map_fetched_at
-    ? `${property.tax_map_source === 'manual' ? 'set' : 'fetched'} ${format(parseISO(property.tax_map_fetched_at), 'yyyy-MM-dd')}`
-    : null
+  const when = taxMapWhen(property.tax_map_source, property.tax_map_fetched_at)
   const line = frontage ? [frontage, source, when].filter(Boolean).join(' · ') : `— · ${UNAVAILABLE}`
 
   const refresh = async () => {

@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import TitleBlockEditor, { DEMO_TITLE, ORDER_WARNING } from '../TitleBlockEditor'
+import TitleBlockEditor, {
+  DELETED_TITLE, DEMO_TITLE, HALF_DATE, MANUAL_NOTE, ORDER_WARNING, PAGE_1_NOTE, WIDTH_ERROR,
+} from '../TitleBlockEditor'
 import * as api from '../../services/api'
 
 vi.mock('../../services/api', () => ({ updatePirTitleBlock: vi.fn() }))
@@ -116,7 +118,7 @@ describe('TitleBlockEditor', () => {
       new Error('tax_map_width_ft must be a number of feet, at least 0, with at most 2 decimal places'), { status: 400 }))
     renderEditor()
     await userEvent.clear(field(/Tax map width/))
-    await userEvent.type(field(/Tax map width/), '-4')
+    await userEvent.type(field(/Tax map width/), '4')
     await userEvent.click(save())
     expect(await screen.findByRole('alert')).toHaveTextContent('tax_map_width_ft must be a number of feet')
   })
@@ -125,20 +127,119 @@ describe('TitleBlockEditor', () => {
 describe('TitleBlockEditor: the tax-map width source (Slice Y1)', () => {
   it('says where the width came from', () => {
     renderEditor({ titleBlock: { ...BLOCK, tax_map_source: 'mappluto_26v2' } })
-    expect(screen.getByText('Current source: MapPLUTO 26v2')).toBeInTheDocument()
+    expect(screen.getByText('Tax map width, current source: MapPLUTO 26v2')).toBeInTheDocument()
   })
 
   it('says Manual for one typed by hand', () => {
     renderEditor({ titleBlock: { ...BLOCK, tax_map_source: 'manual' } })
-    expect(screen.getByText('Current source: Manual')).toBeInTheDocument()
+    expect(screen.getByText('Tax map width, current source: Manual')).toBeInTheDocument()
   })
 
   it('says nothing without a source, and never sends one', async () => {
     api.updatePirTitleBlock.mockResolvedValue({ ...BLOCK, tax_map_width_ft: 41, tax_map_source: 'manual' })
     renderEditor()
-    expect(screen.queryByText(/Current source/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/current source/)).not.toBeInTheDocument()
     fireEvent.change(field('Tax map width (ft) (optional)'), { target: { value: '41' } })
     await userEvent.click(save())
     expect(api.updatePirTitleBlock).toHaveBeenCalledWith(PIR_ID, { tax_map_width_ft: '41' })
+  })
+})
+
+describe('TitleBlockEditor: mistakes caught before saving', () => {
+  it.each(['-4', 'abc', '16.675', '1e2', '1,200', '.', '100000000'])("a width of %s is refused in plain words, and can't be saved", async (typed) => {
+    renderEditor()
+    fireEvent.change(field(/Tax map width/), { target: { value: typed } })
+    expect(screen.getByText(WIDTH_ERROR)).toBeInTheDocument()
+    expect(field(/Tax map width/)).toHaveAccessibleDescription(WIDTH_ERROR)
+    expect(save()).toBeDisabled()
+    fireEvent.change(field(/Tax map width/), { target: { value: '16.67' } })
+    expect(screen.queryByText(WIDTH_ERROR)).not.toBeInTheDocument()
+    expect(field(/Tax map width/)).not.toHaveAttribute('aria-invalid')
+    expect(save()).toBeEnabled()
+  })
+
+  it.each(['0', '25', '16.6', '16.67', '16.', '.5', '40.000', ' 41 '])('a width of "%s" is fine', (typed) => {
+    renderEditor()
+    fireEvent.change(field(/Curb to curb/), { target: { value: typed } })
+    expect(screen.queryByText(WIDTH_ERROR)).not.toBeInTheDocument()
+    expect(save()).toBeEnabled()
+  })
+
+  it('a width cleared is fine, and is sent as null', async () => {
+    api.updatePirTitleBlock.mockResolvedValue({ ...BLOCK, tax_map_width_ft: null })
+    renderEditor()
+    await userEvent.clear(field(/Tax map width/))
+    await userEvent.click(save())
+    expect(api.updatePirTitleBlock).toHaveBeenCalledWith(PIR_ID, { tax_map_width_ft: null })
+  })
+
+  // The browser gives a date with a part missing as '' with badInput set (jsdom has no such state of its own)
+  const half = (input, bad) => Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: bad } })
+
+  it("a saved date with a part deleted isn't taken as cleared: Save is off until it is whole or empty", async () => {
+    api.updatePirTitleBlock.mockResolvedValue({ ...BLOCK, date_excavated: null })
+    renderEditor()
+    const date = field('Date Excavated')
+    half(date, true)
+    fireEvent.input(date, { target: { value: '' } })
+    expect(date).toHaveAccessibleDescription(HALF_DATE)
+    expect(save()).toBeDisabled()
+    half(date, false)
+    fireEvent.keyUp(date)
+    expect(screen.queryByText(HALF_DATE)).not.toBeInTheDocument()
+    await userEvent.click(save())
+    expect(api.updatePirTitleBlock).toHaveBeenCalledWith(PIR_ID, { date_excavated: null }) // cleared on purpose
+  })
+
+  it('an empty date half typed is caught as it is left, or at Save', async () => {
+    renderEditor()
+    await userEvent.selectOptions(field('North Bearing'), 'N')
+    half(field('Date Constructed'), true)
+    expect(save()).toBeEnabled() // the browser said nothing yet
+    await userEvent.click(save())
+    expect(api.updatePirTitleBlock).not.toHaveBeenCalled()
+    expect(screen.getByText(HALF_DATE)).toBeInTheDocument()
+    half(field('Date Constructed'), false)
+    fireEvent.blur(field('Date Constructed'))
+    expect(save()).toBeEnabled()
+    half(field('Date Notice Issued'), true)
+    fireEvent.blur(field('Date Notice Issued'))
+    expect(field('Date Notice Issued')).toHaveAttribute('aria-invalid', 'true')
+    expect(save()).toBeDisabled()
+  })
+})
+
+describe('TitleBlockEditor: what it tells', () => {
+  const MAPPLUTO = { ...BLOCK, tax_map_source: 'mappluto_26v2', tax_map_fetched_at: '2026-10-27T14:00:00Z' }
+
+  it("says when the width came, and that changing it marks it Manual, more loudly once it changes", () => {
+    renderEditor({ titleBlock: MAPPLUTO })
+    expect(screen.getByText('Tax map width, current source: MapPLUTO 26v2 · fetched 2026-10-27')).toBeInTheDocument()
+    expect(screen.getByText(MANUAL_NOTE)).toHaveClass('text-gray-500')
+    fireEvent.change(field(/Tax map width/), { target: { value: '41' } })
+    expect(screen.getByText(MANUAL_NOTE)).toHaveClass('text-amber-700')
+  })
+
+  it('has no such warning for a Manual width, nor for a reader', () => {
+    renderEditor({ titleBlock: { ...MAPPLUTO, tax_map_source: 'manual' } })
+    expect(screen.getByText('Tax map width, current source: Manual · set 2026-10-27')).toBeInTheDocument()
+    expect(screen.queryByText(MANUAL_NOTE)).not.toBeInTheDocument()
+    cleanup()
+    renderEditor({ titleBlock: MAPPLUTO, canEdit: false })
+    expect(screen.queryByText(MANUAL_NOTE)).not.toBeInTheDocument()
+  })
+
+  it('says the block is page 1\'s only on a PIR of several pages', () => {
+    renderEditor()
+    expect(screen.queryByText(PAGE_1_NOTE)).not.toBeInTheDocument()
+    cleanup()
+    renderEditor({ pageCount: 2 })
+    expect(screen.getByText(PAGE_1_NOTE)).toBeInTheDocument()
+  })
+
+  it('tells a reader why, as the page gives it', () => {
+    renderEditor({ canEdit: false, readOnlyNote: DELETED_TITLE })
+    expect(screen.getByText(DELETED_TITLE)).toBeInTheDocument()
+    expect(screen.queryByText(DEMO_TITLE)).not.toBeInTheDocument()
   })
 })

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import Modal from './Modal'
 import { updatePirTitleBlock } from '../services/api'
-import { taxMapSourceLabel } from '../lib/taxMap'
+import { taxMapSourceLabel, taxMapWhen } from '../lib/taxMap'
 
 export const COMPASS_POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 export const FIELDS = ['contract_no', 'date_notice_issued', 'date_excavated', 'date_constructed', 'north_bearing',
@@ -14,7 +14,19 @@ export const STREET_FIELDS = [
 export const WIDTH_FIELDS = [['tax_map_width_ft', 'Tax map width (ft)'], ['cc_curb_to_curb_ft', 'Curb to curb, CC (ft)']]
 export const MAX_STREET_LENGTH = 60
 export const DEMO_TITLE = 'Demo mode: PIRs are read-only'
+export const DELETED_TITLE = "This site is deleted: only an admin can change its title block"
+export const PAGE_1_NOTE = 'Kept on page 1; it stands for the whole PIR, whichever page you are on.'
+export const WIDTH_ERROR = 'Enter feet, 0 or more, with at most 2 decimal places (like 25 or 16.67)'
+export const HALF_DATE = 'Finish the date, or clear all of it'
+export const MANUAL_NOTE = 'Changing the tax map width marks it Manual, and MapPLUTO no longer updates it.'
 export const ORDER_WARNING = 'Date Excavated is after Date Constructed. Saving is still allowed.'
+
+// A width the backend takes: under 10^8 feet, to the hundredth (zeros past that are fine)
+const WIDTH = /^(\d{1,8}(\.\d{0,2}0*)?|\.\d{1,2}0*)$/
+const DATE_FIELDS = ['date_notice_issued', 'date_excavated', 'date_constructed']
+const inputId = (field) => `title-block-${field}`
+// A date with only some of its parts typed: the browser gives it as '', which would read as cleared
+const halfTyped = (input) => Boolean(input?.validity?.badInput)
 
 // The form's values from a title block: text for the inputs (a width as its number's text), '' for a field not set
 const valuesOf = (block) => Object.fromEntries(FIELDS.map(field => [field, block?.[field] == null ? '' : String(block[field])]))
@@ -22,29 +34,50 @@ const valuesOf = (block) => Object.fromEntries(FIELDS.map(field => [field, block
 /**
  * The title-block editor (R1h.2), a dialog: "Title block — Page 1" with the fields the Construction Report prints
  * (Contract No., the three dates, North Bearing, and R1h.3's Streets group: the left, right and frontage streets and
- * the tax-map and curb-to-curb widths, sent as typed for the backend to check). Save sends only the fields changed ('' as null, which clears
+ * the tax-map and curb-to-curb widths, sent as typed). Save sends only the fields changed ('' as null, which clears
  * one) and hands the saved block to onSaved; it is off until something changes. A refusal shows under Save and the
  * dialog stays open; a 404 (the PIR is gone) goes to onGone instead. A soft warning shows when Date Excavated is after
- * Date Constructed. Under the tax-map width, where it came from ("Current source: MapPLUTO 26v2" or "Manual", Slice Y1;
- * nothing without one): the backend stamps a width changed here Manual. A reader (a demo user, or anyone the page
- * doesn't let write) sees the fields disabled and no Save.
- * Props: pirId, titleBlock (the current values), canEdit, onSaved(block), onGone(message), onClose.
+ * Date Constructed. Save is also off, with the reason under the field, while a width changed isn't one or a date is half
+ * typed (it would be saved as cleared). Under the tax-map width, where it came from and when ("Tax map width, current source:
+ * MapPLUTO 26v2 · fetched 2026-10-27", or "Manual · set ...", Slice Y1; nothing without one), and that changing it marks it Manual:
+ * the backend does. On a PIR of several pages a line says the block is page 1's. A reader (a demo user, or anyone the
+ * page doesn't let write) sees why, the fields disabled and no Save.
+ * Props: pirId, titleBlock (the current values), pageCount (default 1), canEdit, readOnlyNote (why not; default the demo
+ * user's), onSaved(block), onGone(message), onClose.
  */
-export default function TitleBlockEditor({ pirId, titleBlock, canEdit, onSaved, onGone, onClose }) {
+export default function TitleBlockEditor({
+  pirId, titleBlock, pageCount = 1, canEdit, readOnlyNote = DEMO_TITLE, onSaved, onGone, onClose,
+}) {
   const initial = valuesOf(titleBlock)
   const [values, setValues] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [halfDates, setHalfDates] = useState([]) // the date fields half typed
 
   const changes = Object.fromEntries(FIELDS.filter(field => values[field].trim() !== initial[field])
     .map(field => [field, values[field].trim() === '' ? null : values[field].trim()]))
   const changed = Object.keys(changes).length > 0
+  const badWidths = WIDTH_FIELDS.map(([field]) => field).filter(field => changes[field] != null && !WIDTH.test(changes[field]))
+  const blocked = badWidths.length > 0 || halfDates.length > 0
+  const source = taxMapSourceLabel(titleBlock?.tax_map_source)
   const outOfOrder = values.date_excavated && values.date_constructed && values.date_excavated > values.date_constructed
 
   const set = (field) => (e) => setValues(current => ({ ...current, [field]: e.target.value }))
 
+  // Typing part of an empty date changes no value, so the browser sends no change: its keys and leaving it are watched too
+  const checkDate = (field) => (e) => {
+    const half = halfTyped(e.target)
+    setHalfDates(current => (current.includes(field) === half ? current
+      : half ? [...current, field] : current.filter(other => other !== field)))
+  }
+
   const save = async () => {
-    if (busy || !changed || !canEdit) return
+    if (busy || !changed || blocked || !canEdit) return
+    const half = DATE_FIELDS.filter(field => halfTyped(document.getElementById(inputId(field))))
+    if (half.length > 0) {
+      setHalfDates(half)
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -60,11 +93,16 @@ export default function TitleBlockEditor({ pirId, titleBlock, canEdit, onSaved, 
   }
 
   const disabled = busy || !canEdit
+  // What ties a field to the problem shown under it
+  const problemProps = (field, bad) => (bad ? { 'aria-invalid': true, 'aria-describedby': `${inputId(field)}-problem` } : {})
+  const problem = (field, text) => <p id={`${inputId(field)}-problem`} className="mt-1 text-xs text-red-600">{text}</p>
   const dateField = (field, label) => (
     <div>
       <label htmlFor={`title-block-${field}`} className="input-label">{label}</label>
       <input id={`title-block-${field}`} type="date" className="input-field" value={values[field]} disabled={disabled}
-        onChange={set(field)} />
+        onChange={set(field)} onInput={checkDate(field)} onKeyUp={checkDate(field)} onBlur={checkDate(field)}
+        {...problemProps(field, halfDates.includes(field))} />
+      {halfDates.includes(field) && problem(field, HALF_DATE)}
     </div>
   )
 
@@ -80,7 +118,7 @@ export default function TitleBlockEditor({ pirId, titleBlock, canEdit, onSaved, 
               {canEdit ? 'Cancel' : 'Close'}
             </button>
             {canEdit && (
-              <button type="button" onClick={save} disabled={busy || !changed} className="btn-primary">
+              <button type="button" onClick={save} disabled={busy || !changed || blocked} className="btn-primary">
                 {busy ? 'Saving...' : 'Save'}
               </button>
             )}
@@ -90,7 +128,8 @@ export default function TitleBlockEditor({ pirId, titleBlock, canEdit, onSaved, 
       }
     >
       <div className="space-y-4">
-        {!canEdit && <p className="text-sm text-gray-600">{DEMO_TITLE}</p>}
+        {!canEdit && <p className="text-sm text-gray-600">{readOnlyNote}</p>}
+        {pageCount > 1 && <p className="text-sm text-gray-600">{PAGE_1_NOTE}</p>}
         <div>
           <label htmlFor="title-block-contract_no" className="input-label">Contract No.</label>
           <input id="title-block-contract_no" type="text" maxLength={200} className="input-field"
@@ -130,15 +169,22 @@ export default function TitleBlockEditor({ pirId, titleBlock, canEdit, onSaved, 
                   {label} <span className="font-normal text-gray-500">(optional)</span>
                 </label>
                 <input id={`title-block-${field}`} type="text" inputMode="decimal" className="input-field"
-                  value={values[field]} disabled={disabled} onChange={set(field)} />
-                {field === 'tax_map_width_ft' && taxMapSourceLabel(titleBlock?.tax_map_source) && (
-                  <p className="mt-1 text-xs text-gray-500">
-                    Current source: {taxMapSourceLabel(titleBlock.tax_map_source)}
-                  </p>
-                )}
+                  value={values[field]} disabled={disabled} onChange={set(field)}
+                  {...problemProps(field, badWidths.includes(field))} />
+                {badWidths.includes(field) && problem(field, WIDTH_ERROR)}
               </div>
             ))}
           </div>
+          {source && (
+            <div className="text-xs text-gray-500">
+              <p>
+                Tax map width, current source: {[source, taxMapWhen(titleBlock.tax_map_source, titleBlock.tax_map_fetched_at)].filter(Boolean).join(' · ')}
+              </p>
+              {titleBlock.tax_map_source !== 'manual' && canEdit && (
+                <p className={'tax_map_width_ft' in changes ? 'text-amber-700' : 'text-gray-500'}>{MANUAL_NOTE}</p>
+              )}
+            </div>
+          )}
           <p className="text-xs text-gray-500">The top of the sketch is the property line (PL).</p>
         </fieldset>
       </div>
