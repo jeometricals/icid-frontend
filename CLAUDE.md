@@ -878,8 +878,8 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     above reads either again (its `refreshKey`).
     - **Pages (Slice Y4b): one scroll.** Every page is drawn, top to bottom, in the sketch workspace (`SketchWorkspace`;
       see Flags), each under its own header bar: "Page n of N", "Scale: 15 px/ft" ("not set" without one), Rotate, Set
-      scale, Calibrate and Sidewalk strip. The card's header says "3 pages". The shape toolbar (shapes, curb, Bundle) is
-      one sticky row (it scrolls sideways when narrow, never wraps) and the side panel is sticky beside the pages. The
+      scale, Calibrate and Sidewalk strip. The card's header says "3 pages". The toolbar is
+      two sticky rows (see The toolbar, under Simplified Smart PIR) and the side panel is sticky beside the pages. The
       page in view (the one across a line a third of the way down the window, an `IntersectionObserver`) is `?page=`
       (replaced, not pushed); opening `?page=3` (or `?flag=`) scrolls to that page, a number out of range to the
       nearest. `[` and `]` scroll a page back or on, `1`-`9` to that page (not with a modifier, while a dialog is open
@@ -979,12 +979,11 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     the button disabled with the reason. The flag editor offers "Outside property line" (`flagEnums.js`).
   - **`SketchWorkspace`** (`pir`, `page`, `pages`, `writer`, `stripWriter`, `onPageSaved`, `onJump`,
     `onImageError`; keyed by the page ids, so a new upload reads afresh): reads `listFlags` and `getContractItems`
-    once, with the Smart PIR drawings (see Smart PIR drawings). Above the page, `ShapeToolbar`, `CalibrateControl`
-    and the coming tool (Auto-detect with AI); then `SketchCanvas` beside the selected flag's `FlagPanel` (else "Pick a
+    once, with the Smart PIR drawings (see Smart PIR drawings). Above the page, the toolbar and `CalibrateControl`; then `SketchCanvas` beside the selected flag's `FlagPanel` (else "Pick a
     shape and click the page to add a flag, or select one to edit it."); under them `FlagsFallbackList`, then
     `SegmentsTable`.
-    - **`ShapeToolbar`**: a toggle per shape (rectangle, trapezoid, right triangle, polygon, arc, corner quadrant), then DWU,
-      Add flag and Cover (those two first in field mode). Picking one arms it (the cursor is a crosshair over the page)
+    - **`ShapeToolbar`**: a toggle for the rectangle, the other shapes in a menu (`ShapesMenu`, whose button keeps the last one picked),
+      Row and Area, then Add flag, Cover and DWU (the first two lead the row in field mode). Picking one arms it (the cursor is a crosshair over the page)
       until it is picked again or Esc. Off
       without a scale ("Set this page's scale (or calibrate) to draw flags.") or while calibrating.
     - **Placing:** a click on empty page with a shape armed POSTs `createFlagOnPage` with `newFlagValues`: the next
@@ -1014,8 +1013,8 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
         the page's flags from the last clicked to this one by display order (`rangeIds`; just this one when the last
         clicked is on another page). Esc clears it, after leaving calibration or an armed shape first; so does a click on
         empty page. It spans pages: selected flags keep a bright blue rim (`SELECTION_INK`) wherever they are drawn.
-      - **`TemplateMenu`** (writers only, in the toolbar): "5 flags selected (3 on this page)" (`selectionText`; the
-        page in view; no page count on a one-page PIR), Clear, and "Apply template ▾" (off with nothing selected): the
+      - **`TemplateMenu`** (writers only, in the toolbar's second row while flags are selected): "5 flags selected (3 on this
+        page)" (`selectionText`; the page in view; no page count on a one-page PIR), Clear, and "Apply template ▾": the
         three built-in templates (Standard 5×5×4", Driveway 5×5×7", Non-assessable X), each a flag PATCH body with
         `is_existing: false` and no pay item. Up to 5 flags apply at once, more ask inline first ("Apply X to 6
         flags?"). `updateFlags` changes them in one call ("Updating 7 flags…"), all or none: a refusal names the flag
@@ -1155,8 +1154,7 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
       or just under a run of one flag so it stays off that flag's marks.
   - **The import** is the admin's own page now (see Import Smart PIRs below), not a workspace button: a dev / admin
     tool for seeding and backups, kept out of the site workflow.
-  - **The coming tool**, always disabled, its tooltip on the button and a wrapper (a disabled button shows none in
-    some browsers): "Auto-detect with AI" ("Available when Vercel Pro is enabled (R1k)."). Bulk upload sits on Site
+  - **The coming tool**, "Auto-detect with AI", is hidden until R1k ships (`AUTO_DETECT_ENABLED` in `data/features.js`). Bulk upload sits on Site
     Info (each section's disabled "Bulk Upload ..." button).
   - Not used yet: the areas', features' and segments' writes, and the page title block (`GET` / `PUT
     /v1/pir-pages/{id}/annotations`), which only the import sets.
@@ -1169,7 +1167,20 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
   - **`FlagPanel`**, in order: classification, position (read-only), Shape and size (folded for a bundled flag), computed area,
     pay item; in office mode then `OverrideSection`, the reported quantity and the folded Survey record (mark, added in
     field, the survey's assessability and reason, defect codes).
-  - **Field and office mode** (`ViewControls`): office shows assessability (X, table column, override, reported quantity), the
+  - **The toolbar** (Slice Toolbar Reorganization; `toolbar-tools` and `toolbar-selection`). The page is never wider than 1280 px, so
+    a bigger monitor gives it no more room.
+    - **Row 1:** `ShapeToolbar`, `CurbControl` ("Draw curb", its arrow opening the curb's type and pay item), Measure (whoever
+      bundles), the mode and "?" (`ShortcutsHelp`: every key and click, listed in `data/sketchShortcuts.js`; add a new one there).
+    - **Row 2** is always there for a writer, so nothing moves under the pointer: "Select flags to use these tools", or the
+      selection's tools (`TemplateMenu`, with Bundle flags and Draw outline for whoever bundles), or the line of the tool in
+      use (`CurbBar`, `MeasureBar`, `OutlineBar`, `LayBar`), which so stays in view on every page. Arrows left once Measure is
+      off keep their line under it.
+    - **The zoom** (`ZoomControls`) floats over the pages' bottom right corner, above the legend when they meet: −, +, Fit, Reset.
+    - **Keys:** R, A and C start Row, Area and a curb (while no other tool is on); + and − zoom, 0 is 100% and Ctrl 0 fits; ?
+      lists them. None while typing or with a dialog or a menu open.
+    - **No test can see a row overflow** (happy-dom lays nothing out): after a change to it, look in a browser at 1280 px, in both
+      modes, as an inspector and as an OE or RE. The tightest (OE, "Corner quadrant ▾") had 35 px to spare.
+  - **Field and office mode** (`ModeSwitch`): office shows assessability (X, table column, override, reported quantity), the
     strip and the added flags to confirm; field leaves them out. Office is the default for an OE, an RE or an admin, field
     for anyone else; the pick is kept in localStorage (`{user}:sketch_mode`). A view, not a permission.
   - **Override** (OE, RE, admin; not on a claimed flag): needs a reason; Clear puts the survey's back. The share of the flag

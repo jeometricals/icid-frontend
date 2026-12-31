@@ -14,6 +14,7 @@ import { storeMode, storedMode } from '../../lib/sketchView'
 import { MAX_TEMPLATE_FLAGS, patchFrom, rangeIds, selectionText } from '../../lib/flagTemplates'
 import { firstFlagSeed, storeLastFlag } from '../../lib/lastFlag'
 import { BUILTIN_FLAG_TEMPLATES } from '../../data/flagTemplates'
+import { AUTO_DETECT_ENABLED } from '../../data/features'
 import { isDwu, isSquareFoot, newDwuValues } from '../../lib/dwu'
 import { bundleNumbers } from '../../lib/bundleGeometry'
 import { MAX_VERTICES, isPolygon, outlineArea, outlineBody, outlineOf, outlineProblem } from '../../lib/polygonOutline'
@@ -31,6 +32,7 @@ import BundlePanel from './BundlePanel'
 import CalibrateControl from './CalibrateControl'
 import CoverPanel from './CoverPanel'
 import CoverPopover from './CoverPopover'
+import CurbBar from './CurbBar'
 import CurbControl, { CURB_NO_ROLE, CURB_NO_SCALE } from './CurbControl'
 import DwuPanel from './DwuPanel'
 import FlagPanel from './FlagPanel'
@@ -38,22 +40,26 @@ import FlagsFallbackList from './FlagsFallbackList'
 import LayBar from './LayBar'
 import LayPopover from './LayPopover'
 import MeasureBar from './MeasureBar'
+import ModeSwitch from './ModeSwitch'
 import OutlineBar from './OutlineBar'
 import SegmentsTable from './SegmentsTable'
 import SegmentPanel from './SegmentPanel'
 import ShapeToolbar from './ShapeToolbar'
 import SketchCanvas from './SketchCanvas'
 import SketchLegend from './SketchLegend'
+import ShortcutsHelp from './ShortcutsHelp'
 import StripControl, { STRIP_NO_ROLE, STRIP_NO_SCALE } from './StripControl'
 import TemplateMenu, { SAVE_ONE_FLAG, SAVE_QUADRANT, TEMPLATE_NO_SELECTION } from './TemplateMenu'
 import TemplateModal from './TemplateModal'
-import ViewControls from './ViewControls'
+import ZoomControls from './ZoomControls'
+import { TOOL_BUTTON } from './toolStyles'
 import useFlagTemplates from './useFlagTemplates'
 import useLaying from './useLaying'
 import useSketchZoom from './useSketchZoom'
 import Toast from '../Toast'
 
 export const NO_SCALE_REASON = "Set this page's scale (or calibrate) to draw flags."
+export const SELECT_HINT = 'Select flags to use these tools'
 export const PANEL_EMPTY_TEXT = 'Select a flag to see its details.'
 export const PANEL_EMPTY_WRITER_TEXT = 'Pick a shape and click the page to add a flag, or select one to edit it.'
 export const AI_DETECT_TOOLTIP = 'Available when Vercel Pro is enabled (R1k).'
@@ -89,9 +95,6 @@ export function stripSavedText(flipped, claimed) {
   return text
 }
 
-const TOOL_BUTTON = 'inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm '
-  + 'font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed'
-
 // A button for a feature still to come: always disabled, its tooltip saying when it comes (on a wrapper too, since a
 // disabled button shows no tooltip in every browser)
 function ComingButton({ icon: Icon, label, tooltip }) {
@@ -121,8 +124,8 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * release; a refusal puts it back), deletes the selected flag with the Delete key or the panel's button, and
  * calibrates a page's scale from its header. A reader (a demo user, or anyone but an admin on a deleted site) gets the
  * same views with the toolbar, the headers' writes and the panel disabled. Clicking a list row scrolls to its page and
- * selects the flag. Features, non-assessable areas and segments are drawn on their pages. "Auto-detect with AI" is a
- * disabled stub whose tooltip says when it comes. A flag an approved IDR claimed carries an "IDR #042" badge on the
+ * selects the flag. Features, non-assessable areas and segments are drawn on their pages. "Auto-detect with AI" is
+ * hidden until it ships (data/features.js). A flag an approved IDR claimed carries an "IDR #042" badge on the
  * page and a line in its panel; either opens that IDR (onOpenIdr).
  * A page's sidewalk strip (Slice Y1.5; StripControl in its header): read off its title block, drawn red with its
  * property line heavier, shown or hidden. A strip writer (an OE or RE on the project, or an admin) draws it on a
@@ -162,7 +165,7 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * selected one's handles to reshape it (saved at once, C unchanged); "Reset to auto" over its panel puts back the
  * measurements it had before its first drag (until new ones are typed).
  * Simplified Smart PIR: field mode leaves out assessability, the strip and the overrides, office mode shows them with the
- * added flags to confirm (ViewControls; kept per user, `defaultMode` until picked). "Add flag" asks what the flag is
+ * added flags to confirm (ModeSwitch; kept per user, `defaultMode` until picked). "Add flag" asks what the flag is
  * where the page is clicked; "Cover" what the cover is, taking one with a size off the flag under it; a selected cover
  * opens CoverPanel. "Measure" (whoever bundles) draws arrows from corner to corner, each with its measured feet, whose
  * rectangles fill in the bundle's outline (MeasureBar); they aren't saved. "Draw outline" (Phase 2b) draws the selected
@@ -171,6 +174,11 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * Selecting a bundle drawn that way lets its corners and arcs be dragged, saved at once (updateMeasurement); it is dashed
  * while it needs re-measuring. Outlines are read for those who bundle; anyone else sees the members' rings. Every page zooms together (useSketchZoom), and
  * one legend floats over the window (SketchLegend).
+ * The toolbar (Slice Toolbar Reorganization) is two rows, since the page is never wider than 1280 px: the drawing tools, the
+ * mode and "?" (ShortcutsHelp) on the first; on the second, always there for a writer so nothing moves under the pointer, the
+ * line of the tool in use (CurbBar, MeasureBar, OutlineBar, LayBar) or else the selection's tools. The zoom floats over the
+ * pages' bottom right corner (ZoomControls). R, A and C start Row, Area and a curb. No test sees a row overflow: check it in
+ * a browser at 1280 px, as an inspector and as an OE or RE.
  * Props: userId, defaultMode ('field' | 'office'), pir (id, project_id), pages, writer, stripWriter, bundleWriter (an OE, an RE or an admin: bundles),
  * onPageSaved(page) (a scale calibrated), onRotate(page), onSetScale(page), pageBusy (a page action under way),
  * onImageError, initialFlagId (?flag=), initialPageNumber (?page=), onPageVisible(pageNumber), onOpenIdr(flag).
@@ -219,6 +227,7 @@ export default function SketchWorkspace({
   const [pageInView, setPageInView] = useState(initialPageNumber)
   const [applying, setApplying] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false) // the list of shortcuts
   const [templateForm, setTemplateForm] = useState(null) // {template (null for a new one), busy, error}
   const [deletingTemplate, setDeletingTemplate] = useState(null) // {template, busy, error}
   const savedTemplates = useFlagTemplates(pir.project_id)
@@ -320,7 +329,6 @@ export default function SketchWorkspace({
   const bundleBar = quadrant ? BUNDLE_CORNER_QUADRANT : tree ? BUNDLE_TREE : existing ? BUNDLE_EXISTING : BUNDLE_CROSS_PAGE
   const numbers = bundleNumbers(flags)
   const lfItems = contractItems.filter(isLinearFoot)
-  const canDrawCurb = writer && scaledPages.length > 0
   const pickedSegment = segments.find(segment => segment.segment_id === selectedSegment) ?? null
   const pickedDwu = features.find(feature => feature.feature_id === selectedFeature && isDwu(feature)) ?? null
   const pickedCover = features.find(feature => feature.feature_id === selectedFeature && isCover(feature)) ?? null
@@ -934,10 +942,16 @@ export default function SketchWorkspace({
     setToast(`Flag #${flag.display_order} deleted.`)
   }
 
+  const startCurb = () => {
+    leaveModes()
+    setActionError(null)
+    setDrawingCurb(true)
+  }
+
   const anyMode = calibrating || drawingStrip || drawingCurb || measuring || Boolean(tracing) || Boolean(laying.tool)
 
   // Esc leaves a drawing mode or disarms the shape; Enter finishes a strip or a curb; Delete removes the selected flag;
-  // T opens the template menu; [ ] and 1-9 scroll between pages
+  // T opens the template menu; R, A and C start Row, Area and a curb; ? lists the keys; [ ] and 1-9 scroll between pages
   useEffect(() => {
     const onKeyDown = (e) => {
       if (typingIn(e)) return
@@ -980,6 +994,16 @@ export default function SketchWorkspace({
         e.preventDefault()
         if (selectedFlags.length === 0) setToast(TEMPLATE_NO_SELECTION)
         else openTemplates(true)
+      } else if (e.key === '?' && !dialogOpen) {
+        e.preventDefault()
+        setHelpOpen(open => !open)
+      } else if (/^[rac]$/i.test(e.key) && canDraw && !anyMode && !curbBusy && !applying && !dialogOpen
+        && !document.querySelector('[role="menu"]')) {
+        e.preventDefault()
+        setHelpOpen(false)
+        const key = e.key.toLowerCase()
+        if (key === 'c') startCurb()
+        else startLaying(key === 'r' ? 'row' : 'area')
       } else if (!dialogOpen && pages.length > 0) {
         const current = shown.current ?? 1
         if (e.key === '[' && current > 1) scrollToPage(current - 1)
@@ -1006,120 +1030,124 @@ export default function SketchWorkspace({
   const bundleReason = !canBundle ? (selectedFlags.length < 2 ? BUNDLE_SELECT : bundleBar) : undefined
   const waiting = flags.filter(awaitsConfirmation).map(flag => ({ flag, pageNumber: pageOf(flag.pir_page_id)?.page_number ?? null }))
 
+  const curbPickers = {
+    type: curbType, onType: setCurbType, payItemId: curbPayItem ?? null, onPayItem: setCurbPayItem, lfItems,
+  }
+  const measureBar = (
+    <MeasureBar arrows={arrows} count={selectedFlags.length} canBundle={canBundle}
+      bundleReason={selectedFlags.length < 2 ? BUNDLE_SELECT : bundleBar}
+      onUndo={() => setArrows(current => current.slice(0, -1))}
+      onClear={() => setArrows([])}
+      onBundle={() => { stopMeasuring(); setBundling(true) }}
+      onDone={() => { stopMeasuring(); setArrows([]) }} />
+  )
+
   return (
     <>
-      <div ref={toolbarRef} data-testid="sketch-toolbar"
-        className="sticky top-0 z-20 -mx-2 mb-4 flex items-center gap-3 bg-white px-2 py-2 shadow-sm">
-        <div style={{ scrollbarWidth: 'thin' }} className="flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-x-auto">
-        <ShapeToolbar
-          activeShape={activeShape}
-          onPick={(shape) => { leaveModes(); setActiveShape(shape) }}
-          disabled={!canDraw || anyMode}
-          disabledReason={writer && scaledPages.length === 0 ? NO_SCALE_REASON : null}
-          dwu={writer}
-          office={office}
-        />
-        {writer && [['row', 'Row', Rows3, 'Drag along a row to add flags edge to edge'],
-          ['area', 'Area', Grid3x3, 'Draw an area to cut it into flags of equal size']].map(([tool, label, Icon, title]) => (
-            <button key={tool} type="button" aria-pressed={laying.tool === tool} disabled={!canDraw || (anyMode && laying.tool !== tool)}
-              title={title} onClick={() => startLaying(tool)}
-              className={`${TOOL_BUTTON} shrink-0 ${laying.tool === tool ? 'ring-2 ring-sky-600' : ''}`}>
-              <Icon className="h-4 w-4 text-sky-700" />
-              <span>{label}</span>
-            </button>
-        ))}
-        <CurbControl
-          drawing={drawingCurb}
-          points={curbPoints}
-          canDraw={canDrawCurb && !drawingStrip && !calibrating && !measuring && !tracing && !laying.tool}
-          disabledReason={!writer ? CURB_NO_ROLE : CURB_NO_SCALE}
-          busy={curbBusy}
-          type={curbType}
-          onType={setCurbType}
-          payItemId={curbPayItem ?? null}
-          onPayItem={setCurbPayItem}
-          lfItems={lfItems}
-          onStart={() => { leaveModes(); setActionError(null); setDrawingCurb(true) }}
-          onFinish={finishCurb}
-          onCancel={cancelCurb}
-        />
-        {bundleWriter && (
-          <span title={bundleReason} className="inline-flex shrink-0">
-            <button type="button" onClick={() => setBundling(true)} disabled={!canBundle} title={bundleReason}
-              className={TOOL_BUTTON}>
-              <Combine className="h-4 w-4 text-violet-600" />
-              <span className="whitespace-nowrap">Bundle flags{selectedFlags.length >= 2 ? ` (${selectedFlags.length})` : ''}</span>
-            </button>
-          </span>
-        )}
-        {bundleWriter && (
-          <button type="button" aria-pressed={measuring} disabled={!canDraw || (anyMode && !measuring)}
-            title="Drag arrows from corner to corner and type what you measured: they make a bundle's outline"
-            onClick={() => {
-              if (measuring) stopMeasuring()
-              else {
-                leaveModes()
-                setActionError(null)
-                setMeasuring(true)
-              }
-            }}
-            className={`${TOOL_BUTTON} shrink-0 ${measuring ? 'ring-2 ring-rose-600' : ''}`}>
-            <MoveDiagonal className="h-4 w-4 text-rose-700" />
-            <span>Measure</span>
-          </button>
-        )}
-        {bundleWriter && (
-          <span title={bundleReason ?? DRAW_TITLE} className="inline-flex shrink-0">
-            <button type="button" aria-pressed={Boolean(tracing)} disabled={!tracing && (!canBundle || anyMode)}
-              title={bundleReason ?? DRAW_TITLE} onClick={() => (tracing ? stopTracing() : startTracing())}
-              className={`${TOOL_BUTTON} ${tracing ? 'ring-2 ring-violet-600' : ''}`}>
-              <PenTool className="h-4 w-4 text-violet-600" />
-              <span className="whitespace-nowrap">Draw outline</span>
-            </button>
-          </span>
-        )}
-        {writer && (
-          <TemplateMenu
-            count={selectedFlags.length}
-            countText={selectionText(selectedFlags.length,
-              selectedFlags.filter(flag => pageOf(flag.pir_page_id)?.page_number === pageInView).length, pages.length)}
-            disabled={anyMode}
-            busy={applying}
-            open={templatesOpen}
-            onOpen={openTemplates}
-            saved={savedTemplates.saved}
-            savedError={savedTemplates.error}
-            saveProblem={!selected ? SAVE_ONE_FLAG : selected.shape === 'corner_quadrant' ? SAVE_QUADRANT : null}
-            onApply={runTemplate}
-            onSave={() => setTemplateForm({ template: null, busy: false, error: null })}
-            onEdit={(template) => setTemplateForm({ template, busy: false, error: null })}
-            onDelete={(template) => setDeletingTemplate({ template, busy: false, error: null })}
-            onClear={clearSelection}
-          />
-        )}
-        <ComingButton icon={Sparkles} label="Auto-detect with AI" tooltip={AI_DETECT_TOOLTIP} />
+      <div ref={toolbarRef} data-testid="sketch-toolbar" className="sticky top-0 z-20 -mx-2 mb-4 space-y-1.5 bg-white px-2 py-2 shadow-sm">
+        <div data-testid="toolbar-tools" className="flex items-start gap-3">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+            <ShapeToolbar
+              activeShape={activeShape}
+              onPick={(shape) => { leaveModes(); setActiveShape(shape) }}
+              disabled={!canDraw || anyMode}
+              dwu={writer}
+              office={office}
+            >
+              {writer && [['row', 'Row', Rows3, 'Row (R): drag along a row to add flags edge to edge'],
+                ['area', 'Area', Grid3x3, 'Area (A): draw an area to cut it into flags of equal size']].map(([tool, label, Icon, title]) => (
+                  <button key={tool} type="button" aria-pressed={laying.tool === tool} disabled={!canDraw || (anyMode && laying.tool !== tool)}
+                    title={title} onClick={() => startLaying(tool)}
+                    className={`${TOOL_BUTTON} ${laying.tool === tool ? 'ring-2 ring-sky-600' : ''}`}>
+                    <Icon className="h-4 w-4 text-sky-700" />
+                    <span>{label}</span>
+                  </button>
+              ))}
+            </ShapeToolbar>
+            <CurbControl {...curbPickers} drawing={drawingCurb} busy={curbBusy}
+              canDraw={canDraw && !(anyMode && !drawingCurb)}
+              disabledReason={!writer ? CURB_NO_ROLE : CURB_NO_SCALE} onStart={startCurb} />
+            {bundleWriter && (
+              <button type="button" aria-pressed={measuring} disabled={!canDraw || (anyMode && !measuring)}
+                title="Drag arrows from corner to corner and type what you measured: they make a bundle's outline"
+                onClick={() => {
+                  if (measuring) stopMeasuring()
+                  else {
+                    leaveModes()
+                    setActionError(null)
+                    setMeasuring(true)
+                  }
+                }}
+                className={`${TOOL_BUTTON} ${measuring ? 'ring-2 ring-rose-600' : ''}`}>
+                <MoveDiagonal className="h-4 w-4 text-rose-700" />
+                <span>Measure</span>
+              </button>
+            )}
+            {AUTO_DETECT_ENABLED && <ComingButton icon={Sparkles} label="Auto-detect with AI" tooltip={AI_DETECT_TOOLTIP} />}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <ModeSwitch mode={office ? 'office' : 'field'}
+              onMode={(mode) => { storeMode(userId, mode); setPickedMode(mode); if (mode === 'field') cancelStrip() }} />
+            <ShortcutsHelp open={helpOpen} onOpen={setHelpOpen} />
+          </div>
         </div>
-        <ViewControls mode={office ? 'office' : 'field'}
-          onMode={(mode) => { storeMode(userId, mode); setPickedMode(mode); if (mode === 'field') cancelStrip() }}
-          zoom={zoom} onZoomIn={zoomIn} onZoomOut={zoomOut} onFit={fit} onReset={reset} />
+        {/* The second row, always there for a writer so nothing moves when flags are selected: the tool in use, else the selection */}
+        {writer && (
+          <div data-testid="toolbar-selection" className="flex min-h-9 items-center">
+            {drawingCurb ? <CurbBar {...curbPickers} points={curbPoints} busy={curbBusy} onFinish={finishCurb} onCancel={cancelCurb} />
+              : measuring ? measureBar
+                : tracing ? (
+                  <OutlineBar count={tracing.points.length}
+                    area={traceOutline && tracing.points.length >= 3 ? outlineArea(traceOutline, pageOf(tracing.pageId).scale_px_per_ft) : null}
+                    onUndo={undoCorner} onFinish={finishTracing} onCancel={stopTracing} />
+                ) : laying.drawing ? (
+                  <LayBar tool={laying.tool} count={laying.corners} onUndo={laying.undo} onFinish={laying.finish} onCancel={laying.stop} />
+                ) : selectedFlags.length === 0 ? (
+                  <p className="text-sm text-gray-500">{scaledPages.length === 0 ? NO_SCALE_REASON : SELECT_HINT}</p>
+                ) : (
+                  <TemplateMenu
+                    count={selectedFlags.length}
+                    countText={selectionText(selectedFlags.length,
+                      selectedFlags.filter(flag => pageOf(flag.pir_page_id)?.page_number === pageInView).length, pages.length)}
+                    disabled={anyMode}
+                    busy={applying}
+                    open={templatesOpen}
+                    onOpen={openTemplates}
+                    saved={savedTemplates.saved}
+                    savedError={savedTemplates.error}
+                    saveProblem={!selected ? SAVE_ONE_FLAG : selected.shape === 'corner_quadrant' ? SAVE_QUADRANT : null}
+                    onApply={runTemplate}
+                    onSave={() => setTemplateForm({ template: null, busy: false, error: null })}
+                    onEdit={(template) => setTemplateForm({ template, busy: false, error: null })}
+                    onDelete={(template) => setDeletingTemplate({ template, busy: false, error: null })}
+                    onClear={clearSelection}
+                  >
+                    {bundleWriter && (
+                      <>
+                        <span title={bundleReason} className="inline-flex">
+                          <button type="button" onClick={() => setBundling(true)} disabled={!canBundle} title={bundleReason}
+                            className={TOOL_BUTTON}>
+                            <Combine className="h-4 w-4 text-violet-600" />
+                            <span>Bundle flags{selectedFlags.length >= 2 ? ` (${selectedFlags.length})` : ''}</span>
+                          </button>
+                        </span>
+                        <span title={bundleReason ?? DRAW_TITLE} className="inline-flex">
+                          <button type="button" disabled={!canBundle || anyMode} title={bundleReason ?? DRAW_TITLE}
+                            onClick={startTracing} className={TOOL_BUTTON}>
+                            <PenTool className="h-4 w-4 text-violet-600" />
+                            <span>Draw outline</span>
+                          </button>
+                        </span>
+                      </>
+                    )}
+                  </TemplateMenu>
+                )}
+          </div>
+        )}
+        {/* Arrows left from Measure once it is off: they still make an outline, beside the selection's own tools */}
+        {!measuring && arrows.length > 0 && measureBar}
       </div>
 
-      {(measuring || arrows.length > 0) && (
-        <MeasureBar arrows={arrows} count={selectedFlags.length} canBundle={canBundle}
-          bundleReason={selectedFlags.length < 2 ? BUNDLE_SELECT : bundleBar}
-          onUndo={() => setArrows(current => current.slice(0, -1))}
-          onClear={() => setArrows([])}
-          onBundle={() => { stopMeasuring(); setBundling(true) }}
-          onDone={() => { stopMeasuring(); setArrows([]) }} />
-      )}
-      {tracing && (
-        <OutlineBar count={tracing.points.length}
-          area={traceOutline && tracing.points.length >= 3 ? outlineArea(traceOutline, pageOf(tracing.pageId).scale_px_per_ft) : null}
-          onUndo={undoCorner} onFinish={finishTracing} onCancel={stopTracing} />
-      )}
-      {laying.drawing && (
-        <LayBar tool={laying.tool} count={laying.corners} onUndo={laying.undo} onFinish={laying.finish} onCancel={laying.stop} />
-      )}
       {office && !loading && (
         <AddedFlagsQueue rows={waiting} canConfirm={bundleWriter} busyId={confirmingFlag} onShow={(flag, number) => pick(flag, number)}
           onConfirm={confirmAdded} />
@@ -1128,7 +1156,8 @@ export default function SketchWorkspace({
       {actionError && <p role="alert" className="text-sm text-red-600 mb-4">{actionError}</p>}
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_20rem] gap-6">
-        <div ref={stackRef} data-testid="page-stack" className="min-w-0 space-y-8">
+        <div className="min-w-0">
+        <div ref={stackRef} data-testid="page-stack" className="space-y-8">
           {pages.map(page => {
             const pageId = page.pir_page_id
             const onIt = (item) => item.pir_page_id === pageId
@@ -1256,6 +1285,8 @@ export default function SketchWorkspace({
               </section>
             )
           })}
+        </div>
+        <ZoomControls zoom={zoom} onZoomIn={zoomIn} onZoomOut={zoomOut} onFit={fit} onReset={reset} />
         </div>
         <div data-testid="sketch-panel"
           className="rounded-lg border border-gray-200 p-4 self-start bg-white lg:sticky lg:top-28 lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto">

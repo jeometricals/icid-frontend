@@ -1,13 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, LayoutTemplate, Pencil, Trash2 } from 'lucide-react'
 import { BUILTIN_FLAG_TEMPLATES, TEMPLATE_CONFIRM_OVER } from '../../data/flagTemplates'
+import { TOOL_BUTTON } from './toolStyles'
 
 export const TEMPLATE_NO_SELECTION = 'Select one or more flags to apply a template.'
 export const SAVE_ONE_FLAG = 'Select one flag to save it as a template.'
 export const SAVE_QUADRANT = "A corner quadrant can't be a template."
-
-const TOOL_BUTTON = 'inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm '
-  + 'font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed'
 
 /** Whose template it is: its owner's alone, or shared with the project. */
 export function ScopeChip({ scope }) {
@@ -21,7 +19,7 @@ export function ScopeChip({ scope }) {
 
 /**
  * The sketch toolbar's selection controls (Slices Bulk Measurement A and B): the selection count ("5 flags selected (3 on
- * this page)") with Clear, and "Apply template ▾" (off with nothing selected), a menu of the three built-in templates and,
+ * this page)"), Clear at the end, and "Apply template ▾" (off with nothing selected), a menu of the three built-in templates and,
  * under "My templates", the saved ones: the person's own and the project's shared ones, each with its scope and, for whoever
  * may change it, Edit and Delete; "Save selection as template…" closes it. Picking one applies it at once to up to
  * TEMPLATE_CONFIRM_OVER flags; past that it asks inline first ("Apply X to N flags?").
@@ -30,11 +28,11 @@ export function ScopeChip({ scope }) {
  * Props: count (flags selected), countText, disabled (a drawing mode), busy (a template is being applied), open,
  * onOpen(open), saved (the templates as lib/flagTemplates.js asMenuTemplate gives them, or null while they are read),
  * savedError, saveProblem (why the selection can't be saved, or null), onApply(template), onSave(), onEdit(template),
- * onDelete(template), onClear.
+ * onDelete(template), onClear, children (the selection's other tools, between "Apply template" and Clear).
  */
 export default function TemplateMenu({
   count, countText, disabled = false, busy = false, open, onOpen, saved, savedError = null, saveProblem = null,
-  onApply, onSave, onEdit, onDelete, onClear,
+  onApply, onSave, onEdit, onDelete, onClear, children = null,
 }) {
   const [confirming, setConfirming] = useState(null) // the template waiting for "Apply"
   const [place, setPlace] = useState({ top: 0, left: 8 })
@@ -49,10 +47,9 @@ export default function TemplateMenu({
     else onApply(template)
   }
 
-  // Under its button, which T opens it from wherever the toolbar is scrolled to: it is brought into view first
+  // Under its button
   useLayoutEffect(() => {
     if (!open) return
-    trigger.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     const { bottom, left } = trigger.current.getBoundingClientRect()
     setPlace({ top: bottom, left: Math.max(8, Math.min(left, window.innerWidth - 336)) })
   }, [open])
@@ -121,7 +118,7 @@ export default function TemplateMenu({
   const act = (what, template) => { onOpen(false); what(template) }
 
   return (
-    <div ref={box} className="relative inline-flex shrink-0 items-center gap-2" data-testid="template-menu">
+    <div ref={box} className="relative flex flex-wrap items-center gap-2" data-testid="template-menu">
       {count > 0 && (
         <span className="whitespace-nowrap text-sm text-gray-700" data-testid="selection-count">{countText}</span>
       )}
@@ -134,6 +131,7 @@ export default function TemplateMenu({
           <ChevronDown className="h-3.5 w-3.5" />
         </button>
       </span>
+      {children}
       {count > 0 && (
         <button type="button" onClick={onClear} disabled={busy} className={TOOL_BUTTON}>Clear</button>
       )}

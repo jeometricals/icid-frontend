@@ -90,7 +90,7 @@ describe('zoom', () => {
     expect(zoomText()).toBe('150%')
     fireEvent.keyDown(document.body, { key: '-', ctrlKey: true })
     expect(zoomText()).toBe('125%')
-    await userEvent.click(screen.getByRole('button', { name: '100%' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Reset the zoom' }))
     expect(wheel(-100).defaultPrevented).toBe(true)
     expect(zoomText()).toBe('122%')
     expect(wheel(-100, { ctrlKey: false }).defaultPrevented).toBe(false)
