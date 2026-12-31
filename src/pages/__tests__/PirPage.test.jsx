@@ -315,7 +315,7 @@ describe('PirPage — read-only', () => {
     expect(screen.getByText(PIR_DEMO_NOTE)).toBeInTheDocument()
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     expect(screen.getByText('Page 1 of 3')).toBeInTheDocument()
-    for (const name of ['Rotate page 1', 'Set the scale of page 1', 'Replace PIR', 'Remove pages', 'Rectangle', 'Arc']) {
+    for (const name of ['Rotate page 1', 'Set the scale of page 1', 'Replace PIR', 'Remove pages', 'Rectangle', 'Shapes']) {
       expect(screen.getByRole('button', { name })).toBeDisabled()
     }
     for (const button of screen.getAllByRole('button', { name: /Calibrate/ })) expect(button).toBeDisabled()

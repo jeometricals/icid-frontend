@@ -21,7 +21,8 @@ function pageAt(stack, y) {
 /**
  * The sketch workspace's zoom (Simplified Smart PIR): one for every page, 100% on every load. Ctrl- or Cmd-wheel (a
  * trackpad's pinch too) over the pages zooms about the pointer; Ctrl or Cmd with + and − by stops, with 0 to fit, about
- * the middle of the window (not with a dialog open). What is under that point stays under it.
+ * the middle of the window; + and − alone do the same, and 0 alone goes back to 100% (none of them with a dialog or a menu
+ * open, nor the plain ones while typing). What is under that point stays under it.
  * Takes stackRef (the pages' element), roomAbove() (the height the sticky toolbar takes) and onFitted() (called once a
  * page fits, to bring it to the top).
  * Returns {zoom, zoomIn(), zoomOut(), fit(), reset()}.
@@ -69,8 +70,9 @@ export default function useSketchZoom({ stackRef, roomAbove, onFitted }) {
     }), null, true)
   }
   const step = (direction) => zoomTo(steppedZoom(current.current, direction))
+  const reset = () => zoomTo(clampZoom(1))
   const actions = useRef({})
-  actions.current = { fit, step }
+  actions.current = { fit, step, reset }
 
   useEffect(() => {
     const stack = stackRef.current
@@ -86,9 +88,11 @@ export default function useSketchZoom({ stackRef, roomAbove, onFitted }) {
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('[role="dialog"]')) return
+      if (e.altKey || document.querySelector('[role="dialog"], [role="menu"]')) return
+      const plain = !e.ctrlKey && !e.metaKey
+      if (plain && (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName) || e.target?.isContentEditable)) return
       const act = { '=': () => actions.current.step(1), '+': () => actions.current.step(1), '-': () => actions.current.step(-1),
-        _: () => actions.current.step(-1), 0: () => actions.current.fit() }[e.key]
+        _: () => actions.current.step(-1), 0: () => (plain ? actions.current.reset() : actions.current.fit()) }[e.key]
       if (!act) return
       e.preventDefault()
       act()
@@ -97,5 +101,5 @@ export default function useSketchZoom({ stackRef, roomAbove, onFitted }) {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  return { zoom, zoomIn: () => step(1), zoomOut: () => step(-1), fit, reset: () => zoomTo(clampZoom(1)) }
+  return { zoom, zoomIn: () => step(1), zoomOut: () => step(-1), fit, reset }
 }

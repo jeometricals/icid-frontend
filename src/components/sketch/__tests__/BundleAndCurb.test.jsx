@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import BundleModal from '../BundleModal'
 import BundlePanel, { FROZEN_UNBUNDLE } from '../BundlePanel'
-import CurbControl, { CURB_HINT } from '../CurbControl'
+import CurbBar, { CURB_HINT } from '../CurbBar'
+import CurbControl, { CURB_TITLE } from '../CurbControl'
 import SegmentPanel from '../SegmentPanel'
 import { SLOW_SAVE_MS, STILL_SAVING } from '../../SavingIndicator'
 import * as api from '../../../services/api'
@@ -142,28 +143,33 @@ describe('CurbControl and SegmentPanel (Slice Y4a)', () => {
   const LF = [{ contract_item_id: 'aa', item_no: '4.08 AA', budget_code: 'HW-200(S)', description: 'Concrete curb', pay_unit: 'L.F.' }]
 
   it('picks a type and pay item, then draws; Finish takes two points', async () => {
-    const props = { canDraw: true, busy: false, type: 'curb_concrete', onType: vi.fn(), payItemId: null, onPayItem: vi.fn(),
-      lfItems: LF, onStart: vi.fn(), onFinish: vi.fn(), onCancel: vi.fn(), disabledReason: 'x' }
-    const { rerender } = render(<CurbControl drawing={false} points={[]} {...props} />)
+    const props = { canDraw: true, type: 'curb_concrete', onType: vi.fn(), payItemId: null, onPayItem: vi.fn(),
+      lfItems: LF }
+    const onStart = vi.fn()
+    const { unmount } = render(<CurbControl drawing={false} onStart={onStart} disabledReason="x" {...props} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Curb type and pay item' }))
     await userEvent.selectOptions(screen.getByLabelText('Curb type'), 'curb_granite')
     expect(props.onType).toHaveBeenCalledWith('curb_granite')
     await userEvent.selectOptions(screen.getByLabelText('Curb pay item'), 'aa')
     expect(props.onPayItem).toHaveBeenCalledWith('aa')
+    expect(screen.getByRole('button', { name: 'Draw curb' })).toHaveAttribute('title', CURB_TITLE)
     await userEvent.click(screen.getByRole('button', { name: 'Draw curb' }))
-    expect(props.onStart).toHaveBeenCalled()
-    rerender(<CurbControl drawing points={[{ x: 0, y: 0 }]} {...props} />)
+    expect(onStart).toHaveBeenCalled()
+    unmount()
+    const line = { busy: false, onFinish: vi.fn(), onCancel: vi.fn(), ...props }
+    const { rerender } = render(<CurbBar points={[{ x: 0, y: 0 }]} {...line} />)
     expect(screen.getByRole('button', { name: 'Finish' })).toBeDisabled()
-    // One row while drawing: the hint is a tooltip, not text that wraps the toolbar (Slice Y4b)
+    // One line while drawing: the hint is cut short rather than wrapped
     expect(screen.getByText('Drawing a curb')).toHaveAttribute('title', CURB_HINT)
     expect(screen.getByTestId('curb-drawing')).toHaveClass('flex-nowrap')
-    rerender(<CurbControl drawing points={[{ x: 0, y: 0 }, { x: 5, y: 0 }]} {...props} />)
+    rerender(<CurbBar points={[{ x: 0, y: 0 }, { x: 5, y: 0 }]} {...line} />)
     expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled()
   })
 
   it("is disabled with its reason for whoever can't draw", () => {
-    render(<CurbControl drawing={false} points={[]} canDraw={false} disabledReason="Set this page's scale to draw curbs."
+    render(<CurbControl drawing={false} canDraw={false} disabledReason="Set this page's scale to draw curbs."
       busy={false} type="curb_concrete" onType={vi.fn()} payItemId={null} onPayItem={vi.fn()} lfItems={[]}
-      onStart={vi.fn()} onFinish={vi.fn()} onCancel={vi.fn()} />)
+      onStart={vi.fn()} />)
     const draw = screen.getByRole('button', { name: 'Draw curb' })
     expect(draw).toBeDisabled()
     expect(draw).toHaveAttribute('title', "Set this page's scale to draw curbs.")

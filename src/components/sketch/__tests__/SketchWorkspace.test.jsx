@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SketchWorkspace, {
-  AI_DETECT_TOOLTIP, BUNDLE_CORNER_QUADRANT, BUNDLE_CROSS_PAGE, BUNDLE_EXISTING, BUNDLE_LINE_READER, NO_SCALE_REASON, PANEL_EMPTY_WRITER_TEXT,
+  BUNDLE_CORNER_QUADRANT, BUNDLE_CROSS_PAGE, BUNDLE_EXISTING, BUNDLE_LINE_READER, NO_SCALE_REASON, PANEL_EMPTY_WRITER_TEXT,
 } from '../SketchWorkspace'
 import { EMPTY_TEXT } from '../FlagsFallbackList'
 import * as api from '../../../services/api'
@@ -111,7 +111,8 @@ describe('SketchWorkspace — the sketch', () => {
 describe('SketchWorkspace — placing flags', () => {
   it('arms a shape (a crosshair over the page) and Esc disarms it', async () => {
     await renderLoaded()
-    await userEvent.click(screen.getByRole('button', { name: 'Trapezoid' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Shapes' }))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Trapezoid' }))
     expect(screen.getByRole('button', { name: 'Trapezoid' })).toHaveAttribute('aria-pressed', 'true')
     expect(overlay()).toHaveClass('cursor-crosshair')
     await userEvent.keyboard('{Escape}')
@@ -137,7 +138,8 @@ describe('SketchWorkspace — placing flags', () => {
   it('stores the place in native page pixels on a turned page', async () => {
     const turned = { ...PAGES[0], rotation_deg: 90 }
     await renderLoaded({ page: turned })
-    await userEvent.click(screen.getByRole('button', { name: 'Arc' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Shapes' }))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Arc' }))
     // Turned a quarter clockwise, the page's top-left corner (0, 0) shows at the box's top right (800, 0)
     click(overlay(), 800, 0)
     await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalled())
@@ -449,12 +451,9 @@ describe('SketchWorkspace — features, segments and non-assessable areas', () =
 })
 
 describe('SketchWorkspace — the coming tool', () => {
-  it('has Auto-detect with AI disabled, its tooltip saying when it comes, and no import or bulk upload', async () => {
+  it('hides Auto-detect with AI until it ships, and has no import or bulk upload', async () => {
     await renderLoaded()
-    const ai = screen.getByRole('button', { name: 'Auto-detect with AI' })
-    expect(ai).toBeDisabled()
-    expect(ai).toHaveAttribute('title', AI_DETECT_TOOLTIP)
-    expect(ai.parentElement).toHaveAttribute('title', 'Available when Vercel Pro is enabled (R1k).')
+    expect(screen.queryByRole('button', { name: 'Auto-detect with AI' })).not.toBeInTheDocument()
     // The JSON importer is the admin's page now, and bulk upload sits on Site Info
     expect(screen.queryByRole('button', { name: 'Import SMART PIR' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Bulk upload PIRs' })).not.toBeInTheDocument()
@@ -599,9 +598,8 @@ describe('SketchWorkspace — bundles and curbs (Slice Y4a)', () => {
   it('Ctrl-click selects several flags and bundles them from the toolbar', async () => {
     api.bundleFlags.mockResolvedValue(BUNDLE)
     await renderLoaded({ bundleWriter: true })
-    const bundleButton = screen.getByRole('button', { name: /Bundle flags/ })
-    expect(bundleButton).toBeDisabled()
     click(flagShape(1), 300, 200)
+    expect(screen.getByRole('button', { name: /Bundle flags/ })).toBeDisabled()
     ctrlPress(flagShape(4), 350, 200)
     expect(screen.getByTestId('multi-selection')).toHaveTextContent('2 flags selected (#1, #4)')
     await userEvent.click(screen.getByRole('button', { name: 'Bundle flags (2)' }))
@@ -687,6 +685,7 @@ describe('SketchWorkspace — bundles and curbs (Slice Y4a)', () => {
     api.createSegment.mockImplementation(async (pageId, body) => ({ segment_id: 'sg-new', pir_page_id: pageId,
       length_ft: 10, reported_length_ft: null, length_delta_reason: null, ...body }))
     await renderLoaded()
+    await userEvent.click(screen.getByRole('button', { name: 'Curb type and pay item' }))
     await userEvent.selectOptions(screen.getByLabelText('Curb type'), 'curb_granite')
     await userEvent.click(screen.getByRole('button', { name: 'Draw curb' }))
     press(overlay(), 100, 600)
@@ -1042,16 +1041,15 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
     expect(api.createFlagOnPage.mock.calls[0][1]).toMatchObject({ classification: 'constructed_4', surveyed_mark: 'number_only' })
   })
 
-  it('Apply template is off with nothing selected, and changes every selected flag in one call', async () => {
+  it('Apply template waits for a selection, and changes every selected flag in one call', async () => {
     flags = row()
     await renderLoaded({ pages: PAGES })
-    const apply = screen.getByRole('button', { name: /Apply template/ })
-    expect(apply).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /Apply template/ })).not.toBeInTheDocument()
     pick(1)
     ctrlPress(shape(2), ...at(2))
     ctrlPress(shape(3), ...at(3))
     expect(screen.getByTestId('selection-count')).toHaveTextContent('3 flags selected (3 on this page)')
-    await userEvent.click(apply)
+    await userEvent.click(screen.getByRole('button', { name: /Apply template/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: /Driveway 5×5×7"/ }))
     await waitFor(() => expect(api.updateFlags).toHaveBeenCalledTimes(1))
     expect(api.updateFlags).toHaveBeenCalledWith(PIR.id, ['f1', 'f2', 'f3'],
