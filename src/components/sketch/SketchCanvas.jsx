@@ -10,9 +10,11 @@ import { MIN_ARROW_SCREEN_PX, OUTLINE_SNAP_MAX_FT, arrowLabel, cornersOf, snapDi
 import { captionPlacement } from '../../lib/matchLines'
 import { bearingOf, dwuHandle, dwuLabel, isDwu, normalDegrees } from '../../lib/dwu'
 import { rotatedSize, toNativeCoords } from '../../lib/pageGeometry'
+import { polygonArea } from '../../lib/flagArea'
 import { overlapArea } from '../../lib/stripGeometry'
 import EyeToggle from './EyeToggle'
 import OutlineLayer from './OutlineLayer'
+import { LAY_SNAP_FT, snapToOutlines, squared } from '../../lib/layFlags'
 import { labelPoint, membersLabelPoint, outlineArea, outlineOf } from '../../lib/polygonOutline'
 import {
   SNAP_FT, claimedFlagIds, dragDimensions, framePlacement, handlePoints, isCornerQuadrant, measurementLines,
@@ -56,6 +58,8 @@ const SEGMENT_SELECTED_INK = '#f59e0b'
 export const MATCH_LINE_INK = '#111827'
 export const MATCH_LINE_LIT = '#d97706'
 const CURB_DRAW_INK = '#374151'
+// A row or an area being laid, and the flags it would add (Slice Bulk Measurement B)
+export const LAY_INK = '#0369a1'
 
 /** What a claimed flag's badge reads: "IDR #042" (or "IDR" for one without a number). */
 export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${flag.claimed_by_idr_number}` : 'IDR')
@@ -104,6 +108,12 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  * - While an outline is drawn (tracing), a click anywhere is a corner, pulled onto the nearest flag corner (not with
  *   Shift held), handed to onTracePoint({point, snapped}, {x, y}); the outline so far (traceOutline) can be adjusted
  *   (onTraceChange) and a click on its first corner finishes it (onTraceFinish). The length and area on to the pointer show beside it.
+ * - The Row tool (Slice Bulk Measurement B; layingRow): a drag anywhere is a run, its start and end pulled onto a flag's
+ *   corner or edge within half a foot (not with Shift held), handed to onRow({from, to}, {x, y}); while it is dragged
+ *   rowPreview({from, to}) says what it would add ({outlines, text}), drawn at once. The Area tool (layingArea): a click
+ *   anywhere is a corner, pulled onto a flag's corner, else level or plumb with its neighbours (not with Shift held), handed
+ *   to onAreaPoint(point, same, {x, y}); a double-click or a click on the first corner finishes it (onAreaFinish). `laid` is the
+ *   outlines of the flags about to be added, numbered as they will be from laidFrom.
  * - Ctrl- or Cmd-click on a flag adds it to the selection, or takes it out (onToggleSelect); Shift-click adds the flags
  *   from the last clicked to this one (onRangeSelect); a plain click selects it alone. Selected flags have a bright blue
  *   rim (SELECTION_INK). Every flag in selectedIds is drawn selected; only a single selected flag (selectedId) is dragged.
@@ -114,7 +124,7 @@ export const claimBadgeText = (flag) => (flag.claimed_by_idr_number ? `IDR #${fl
  *   middle (MATCH LINE "A" — SEE PAGE 2); a caption with a partner is a button (onMatchLineClick(line, partner)), drawn
  *   amber while it is highlightedLineId.
  * Pointer positions are turned into page pixels with toNativeCoords against the page's on-screen box.
- * Props: matchLines ([{line, caption, partner}], this page's), highlightedLineId, onMatchLineClick; page, flags, areas,
+ * Props: layingRow, rowPreview, onRow, layingArea, areaPoints, onAreaPoint, onAreaFinish, laid, laidFrom; matchLines ([{line, caption, partner}], this page's), highlightedLineId, onMatchLineClick; page, flags, areas,
  * features and segments (this page's), selectedId, selectedIds, bundles ([{id, number,
  * flagIds, outline, stale, frozen}]), selectedBundleId, selectedSegmentId, drawingCurb, curbPoints, onCurbPoint, onCurbFinish,
  * onToggleSelect(id), onRangeSelect(id), onSelectBundle(id), onSelectSegment(id), selectedFeatureId, onSelectFeature(id),
@@ -133,6 +143,7 @@ export default function SketchCanvas({
   onCurbPoint, onCurbFinish, onToggleSelect, onRangeSelect, onSelectBundle, onSelectSegment, selectedFeatureId = null, onSelectFeature,
   onChangeFeature, matchLines = [], highlightedLineId = null, onMatchLineClick, onReshapeQuadrant, onReshapeRefused,
   zoom = 1, office = true, measuring = false, arrows = [], onArrow,
+  layingRow = false, rowPreview, onRow, layingArea = false, areaPoints = [], onAreaPoint, onAreaFinish, laid = [], laidFrom = 1,
   tracing = false, traceOutline = null, onTracePoint, onTraceChange, onTraceFinish, onChangeOutline, onOutlineRefused,
 }) {
   const boxRef = useRef(null)
@@ -143,6 +154,7 @@ export default function SketchCanvas({
   // A corner quadrant's handle being dragged: {id, handle, flag (as it was), dimensions (as the pointer has them)}
   const [cqDrag, setCqDrag] = useState(null)
   const [arrowDrag, setArrowDrag] = useState(null) // {from, to}: an arrow being drawn
+  const [rowDrag, setRowDrag] = useState(null) // {from, to}: a row being dragged
   const [onScreen, setOnScreen] = useState(1) // how many screen pixels a page pixel is
   const [hiddenMeasures, setHiddenMeasures] = useState([]) // corner quadrants and bundles whose measurement overlay is hidden
   const tinted = new Set(tintedIds)
@@ -173,7 +185,7 @@ export default function SketchCanvas({
     || Math.hypot(e.clientX - current.pressed.x, e.clientY - current.pressed.y) >= DRAG_SCREEN_PX
   const pressedAt = (e) => ({ x: e.clientX, y: e.clientY })
 
-  const overAll = measuring || tracing || activeShape === 'add' || activeShape === 'cover'
+  const overAll = measuring || tracing || layingRow || layingArea || activeShape === 'add' || activeShape === 'cover'
   // The flag a point of the page is on, the one drawn last when they overlap; null for none
   const flagAt = (point) => {
     const spot = [{ x: -0.5, y: -0.5 }, { x: 0.5, y: -0.5 }, { x: 0, y: 0.5 }].map(({ x, y }) => ({ x: point.x + x, y: point.y + y }))
@@ -186,6 +198,14 @@ export default function SketchCanvas({
   const arrowEnd = (point, e, maxFt) => (e.shiftKey || !scale ? point
     : snapToCorner(point, cornersOf(flags, scale), snapDistance(scale, 1 / onScreen, maxFt)))
   const outlineCorner = (point, e) => arrowEnd(point, e, OUTLINE_SNAP_MAX_FT)
+  // A row's end, and an area's corner: a flag's corner first, else level or plumb with the corners it joins
+  const rowEnd = (point, e) => (e.shiftKey || !scale ? point
+    : snapToOutlines(point, flags.map(flag => flagOutline(flag, scale)).filter(outline => outline.length > 0), LAY_SNAP_FT * scale))
+  const areaCorner = (point, e) => {
+    if (e.shiftKey) return point
+    const at = outlineCorner(point, e)
+    return at === point ? squared(point, areaPoints) : at
+  }
 
   const native = (e) => toNativeCoords(e, boxRef.current.getBoundingClientRect(), page)
 
@@ -267,6 +287,18 @@ export default function SketchCanvas({
       onTracePoint?.({ point: at, snapped: cornersOf(flags, scale).some(corner => corner.x === at.x && corner.y === at.y) }, pressedAt(e))
       return
     }
+    if (layingRow) {
+      const from = rowEnd(point, e)
+      setRowDrag({ from, to: from })
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      return
+    }
+    if (layingArea) {
+      const [start] = areaPoints
+      if (areaPoints.length >= 3 && Math.hypot(point.x - start.x, point.y - start.y) * onScreen <= MIN_HANDLE_PX) onAreaFinish?.()
+      else onAreaPoint?.(areaCorner(point, e), SAME_POINT_SCREEN_PX / onScreen, pressedAt(e))
+      return
+    }
     if (drawingStrip) onStripPoint?.(point, SAME_POINT_SCREEN_PX / onScreen)
     else if (drawingCurb) onCurbPoint?.(point, SAME_POINT_SCREEN_PX / onScreen)
     else if (calibrating) onCalibratePoint?.(point)
@@ -300,6 +332,12 @@ export default function SketchCanvas({
   const movePointer = (e) => {
     if (drawingLine) setHover(native(e))
     else if (tracing) setHover(outlineCorner(native(e), e))
+    else if (layingArea) setHover(areaCorner(native(e), e))
+    if (rowDrag) {
+      const to = rowEnd(native(e), e)
+      setRowDrag(current => current && { ...current, to })
+      return
+    }
     if (arrowDrag) {
       const to = arrowEnd(native(e), e)
       setArrowDrag(current => current && { ...current, to })
@@ -329,6 +367,11 @@ export default function SketchCanvas({
   }
 
   const release = (e) => {
+    if (rowDrag) {
+      setRowDrag(null)
+      if (Math.hypot(rowDrag.to.x - rowDrag.from.x, rowDrag.to.y - rowDrag.from.y) * onScreen >= MIN_ARROW_SCREEN_PX) onRow?.(rowDrag, pressedAt(e))
+      return
+    }
     if (arrowDrag) {
       const { from, to } = arrowDrag
       setArrowDrag(null)
@@ -366,7 +409,9 @@ export default function SketchCanvas({
   const toggleMeasures = (id) => setHiddenMeasures(current => (current.includes(id)
     ? current.filter(found => found !== id) : [...current, id]))
 
-  const crosshair = activeShape || calibrating || drawingLine || measuring || tracing
+  const crosshair = activeShape || calibrating || drawingLine || measuring || tracing || layingRow || layingArea
+  const dragged = rowDrag ? rowPreview?.(rowDrag) : null
+  const beside = 12 / onScreen // a live figure's size and distance from the pointer
   const text = labelSize(scale)
   // A match line's letters and caption: at least a fiftieth of the page across, so a caption reads (and clicks) at a
   // page's fitted size
@@ -401,10 +446,11 @@ export default function SketchCanvas({
         onPointerDown={pressPage}
         onPointerMove={movePointer}
         onPointerUp={release}
-        onPointerCancel={() => { setDrag(null); setDwuDrag(null); setCqDrag(null); setArrowDrag(null) }}
+        onPointerCancel={() => { setDrag(null); setDwuDrag(null); setCqDrag(null); setArrowDrag(null); setRowDrag(null) }}
         onDoubleClick={() => {
           if (drawingStrip) onStripFinish?.()
           else if (drawingCurb) onCurbFinish?.()
+          else if (layingArea) onAreaFinish?.()
         }}
       >
         <SketchPatterns prefix={patterns} unit={Math.max(4, (scale ?? 10) * 0.6)} />
@@ -954,7 +1000,51 @@ export default function SketchCanvas({
           </g>
         )}
 
-        {/* Over everything while an arrow, an added flag or a cover is placed: a badge or a label takes no click then */}
+        {(dragged || laid.length > 0) && (
+          <g data-testid="laid-flags" className="pointer-events-none select-none">
+            {(dragged?.outlines ?? laid).map((outline, index) => {
+              const centre = centreOf(outline)
+              return (
+                <g key={index}>
+                  <polygon points={svgPoints(outline)} fill={LAY_INK} fillOpacity="0.15" stroke={LAY_INK} strokeWidth="2"
+                    vectorEffect="non-scaling-stroke" />
+                  <text x={centre.x} y={centre.y} textAnchor="middle" dominantBaseline="central" fontSize={text} fontWeight="700"
+                    fill={LAY_INK} stroke="#ffffff" strokeWidth={text / 6} paintOrder="stroke">{laidFrom + index}</text>
+                </g>
+              )
+            })}
+          </g>
+        )}
+        {rowDrag && (
+          <g data-testid="row-drag" className="pointer-events-none select-none">
+            <rect x={Math.min(rowDrag.from.x, rowDrag.to.x)} y={Math.min(rowDrag.from.y, rowDrag.to.y)}
+              width={Math.abs(rowDrag.to.x - rowDrag.from.x)} height={Math.abs(rowDrag.to.y - rowDrag.from.y)} fill="none"
+              stroke={LAY_INK} strokeWidth="1" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+            {dragged && (
+              <text data-testid="row-live" x={rowDrag.to.x + beside} y={rowDrag.to.y - beside} fontSize={beside} fontWeight="700"
+                fill={LAY_INK} stroke="#ffffff" strokeWidth={beside / 4} paintOrder="stroke">{dragged.text}</text>
+            )}
+          </g>
+        )}
+        {layingArea && areaPoints.length > 0 && (
+          <g data-testid="area-drawing" className="pointer-events-none select-none">
+            <polygon points={svgPoints(hover ? [...areaPoints, hover] : areaPoints)} fill={LAY_INK} fillOpacity="0.1" stroke={LAY_INK}
+              strokeWidth="2" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+            {areaPoints.map((point, index) => (
+              <circle key={index} cx={point.x} cy={point.y} r={index === 0 && areaPoints.length >= 3 ? handleRadius(4) : 4 / onScreen}
+                fill={index === 0 ? '#ffffff' : LAY_INK} stroke={LAY_INK} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+            ))}
+            {hover && scale && (
+              <text x={hover.x + beside} y={hover.y - beside} fontSize={beside} fontWeight="700" fill={LAY_INK} stroke="#ffffff"
+                strokeWidth={beside / 4} paintOrder="stroke">
+                {`${(Math.hypot(hover.x - areaPoints.at(-1).x, hover.y - areaPoints.at(-1).y) / scale).toFixed(2)} ft`
+                  + (areaPoints.length >= 2 ? ` · ${(polygonArea([...areaPoints, hover]) / (scale * scale)).toFixed(2)} SF` : '')}
+              </text>
+            )}
+          </g>
+        )}
+
+        {/* Over everything while a row, an area, an arrow, an added flag or a cover is placed: a badge or a label takes no click then */}
         {overAll && (
           <rect data-testid="capture" x="0" y="0" width={page.width_px} height={page.height_px} fill="transparent" />
         )}

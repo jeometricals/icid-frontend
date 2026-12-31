@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { confirmFlag, createFlagOnPage, deleteFlag, getFlag, listFlags, updateFlag } from '../flags'
+import { confirmFlag, createFlagOnPage, createFlagsOnPage, deleteFlag, getFlag, listFlags, updateFlag, updateFlags } from '../flags'
 import { mockFetch, mockFetchNoContent, fetchUrl, fetchInit } from '../../test/mockFetch'
 
 beforeEach(() => {
@@ -64,5 +64,28 @@ describe('createFlagOnPage, updateFlag and deleteFlag', () => {
     expect(await deleteFlag(FLAG_ID)).toBeUndefined()
     expect(fetchUrl().pathname).toBe(`/v1/flags/${FLAG_ID}`)
     expect(fetchInit().method).toBe('DELETE')
+  })
+})
+
+describe('createFlagsOnPage and updateFlags (Slice Bulk Measurement B)', () => {
+  it('POSTs several flags to a page and returns them', async () => {
+    mockFetch(201, { data: [FLAG], message: 'ok' })
+    expect(await createFlagsOnPage(PAGE_ID, [VALUES])).toEqual([FLAG])
+    expect(fetchUrl().pathname).toBe(`/v1/pir-pages/${PAGE_ID}/flags/bulk`)
+    expect(fetchInit().method).toBe('POST')
+    expect(JSON.parse(fetchInit().body)).toEqual({ flags: [VALUES] })
+  })
+
+  it('PATCHes several flags of a PIR with one change and returns them', async () => {
+    mockFetch(200, { data: [FLAG], message: 'ok' })
+    expect(await updateFlags(PIR_ID, [FLAG_ID], { surveyed_thickness: '7in' })).toEqual([FLAG])
+    expect(fetchUrl().pathname).toBe(`/v1/pirs/${PIR_ID}/flags/bulk`)
+    expect(fetchInit().method).toBe('PATCH')
+    expect(JSON.parse(fetchInit().body)).toEqual({ flag_ids: [FLAG_ID], patch: { surveyed_thickness: '7in' } })
+  })
+
+  it("passes the backend's refusal on", async () => {
+    mockFetch(400, { detail: 'Flag #7: Pay item belongs to a different project' })
+    await expect(createFlagsOnPage(PAGE_ID, [VALUES])).rejects.toThrow('Flag #7: Pay item belongs to a different project')
   })
 })

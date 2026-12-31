@@ -1,22 +1,53 @@
-// Applying a flag template to several flags (Slice Bulk Measurement A)
+// Applying flag templates to several flags, and what a flag saves as one (Slices Bulk Measurement A and B)
+
+import { classificationLabel, classificationOf } from './classification'
+import { markLabel, nonAssessableReasonLabel, shapeLabel } from '../data/flagEnums'
+
+// Most flags one bulk edit takes (the backend's)
+export const MAX_TEMPLATE_FLAGS = 200
+
+/** A saved template as the menu applies it: the built-in ones' {id, name, description, patch}, with its scope and can_edit. */
+export const asMenuTemplate = (saved) => ({ ...saved, id: saved.template_id, description: describePatch(saved.patch) })
 
 /**
- * Applies a template's patch to each flag in turn, one PATCH at a time, in the order given; stops at the first that
- * fails, leaving those already saved as they are and the rest untouched. Takes the flags, the template, the PATCH
- * function (`updateFlag(id, body)`) and `onProgress(done, total)`, called before each PATCH with the count so far.
- * Returns `{saved: [flags as the backend returned them], failed: {flag, message} or null}`.
+ * What a flag saves as a template: its shape and size, what it is, its thickness, mark, assessability and defect codes.
+ * A flag added in the field has no mark to save, and one whose assessability was overridden doesn't save it.
  */
-export async function applyTemplate(flags, template, updateFlag, onProgress) {
-  const saved = []
-  for (const [index, flag] of flags.entries()) {
-    onProgress?.(index, flags.length)
-    try {
-      saved.push(await updateFlag(flag.id, structuredClone(template.patch)))
-    } catch (err) {
-      return { saved, failed: { flag, message: err.message } }
-    }
+export function patchFrom(flag) {
+  const patch = {
+    shape: flag.shape,
+    dimensions: structuredClone(flag.dimensions),
+    classification: classificationOf(flag),
+    surveyed_thickness: flag.surveyed_thickness,
+    defect_codes: [...(flag.defect_codes ?? [])],
   }
-  return { saved, failed: null }
+  if (flag.surveyed_mark !== 'none') patch.surveyed_mark = flag.surveyed_mark
+  if (flag.is_assessable_override === null || flag.is_assessable_override === undefined) {
+    patch.surveyed_is_assessable = flag.surveyed_is_assessable
+    patch.surveyed_non_assessable_reason = flag.surveyed_non_assessable_reason ?? null
+  }
+  return patch
+}
+
+const feet = (value) => String(Number(Number(value).toFixed(2)))
+
+/** What a template writes, in words: 'Rectangle 5 × 5 ft, constructed 4", number only, assessable'. */
+export function describePatch(patch) {
+  const words = []
+  const { shape, dimensions: size } = patch
+  if (shape) {
+    words.push(shape === 'rectangle' ? `${feet(size.L)} × ${feet(size.W)} ft` : shapeLabel(shape))
+  }
+  if (patch.classification) words.push(classificationLabel(patch))
+  else if (patch.surveyed_thickness) words.push(classificationLabel({ surveyed_thickness: patch.surveyed_thickness }))
+  if (patch.surveyed_thickness === '7in_as_4in') words.push('assessed as 4"')
+  if (patch.surveyed_mark) words.push(markLabel(patch.surveyed_mark))
+  if (!['existing', 'tree'].includes(patch.classification)) {
+    if (patch.surveyed_is_assessable) words.push('Assessable')
+    else if (patch.surveyed_is_assessable === false) words.push(`Not assessable: ${nonAssessableReasonLabel(patch.surveyed_non_assessable_reason)}`)
+  }
+  if (patch.defect_codes?.length) words.push(`Defects ${patch.defect_codes.join(', ')}`)
+  return words.join(' · ')
 }
 
 /**

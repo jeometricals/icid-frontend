@@ -14,7 +14,8 @@ vi.mock('../../../services/api', () => ({
   setPirPageScale: vi.fn(), listPirFeatures: vi.fn(), listPirSegments: vi.fn(), listFlagNonAssessableAreas: vi.fn(),
   updateSegment: vi.fn(), getPageTitleBlock: vi.fn(), putSidewalkStrip: vi.fn(), createSegment: vi.fn(), deleteSegment: vi.fn(),
   getMeasurement: vi.fn(), bundleFlags: vi.fn(), updateMeasurement: vi.fn(), unbundleMeasurement: vi.fn(), listPirMatchLines: vi.fn(),
-  createFeature: vi.fn(), updateFeature: vi.fn(), deleteFeature: vi.fn(),
+  createFeature: vi.fn(), updateFeature: vi.fn(), deleteFeature: vi.fn(), updateFlags: vi.fn(), createFlagsOnPage: vi.fn(),
+  listFlagTemplates: vi.fn(), createFlagTemplate: vi.fn(), updateFlagTemplate: vi.fn(), deleteFlagTemplate: vi.fn(),
 }))
 
 const PIR = { id: 'pir-1', project_id: 'HWS0023' }
@@ -34,6 +35,7 @@ let flags
 
 beforeEach(() => {
   vi.clearAllMocks()
+  window.localStorage.clear()
   flags = [flag('f1'), flag('f2', { display_order: 2, sketch_x: 800, sketch_y: 500, surveyed_thickness: '7in' }),
     flag('f3', { display_order: 3, pir_page_id: 'page-2', pay_item_id: 'ci-1', reported_quantity: 30 })]
   api.listFlags.mockImplementation(async () => structuredClone(flags))
@@ -45,6 +47,9 @@ beforeEach(() => {
   api.getPageTitleBlock.mockResolvedValue(null) // no title block, so no sidewalk strip
   api.createFlagOnPage.mockImplementation(async (pageId, body) => ({ ...flag('new'), ...body, pir_page_id: pageId }))
   api.updateFlag.mockImplementation(async (id, body) => ({ ...flags.find(found => found.id === id), ...body }))
+  api.updateFlags.mockImplementation(async (pirId, ids, patch) => ids.map(id => ({ ...flags.find(found => found.id === id), ...patch })))
+  api.createFlagsOnPage.mockImplementation(async (pageId, bodies) => bodies.map((body, index) => ({ ...flag(`laid-${index}`), ...body, pir_page_id: pageId })))
+  api.listFlagTemplates.mockResolvedValue([])
   api.deleteFlag.mockResolvedValue(undefined)
   api.setPirPageScale.mockImplementation(async (id, scale) => ({ ...PAGES.find(found => found.pir_page_id === id), scale_px_per_ft: scale }))
   // The page's box on screen: the rotated page at its own size, at the screen's origin (one screen pixel per page pixel)
@@ -1037,7 +1042,7 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
     expect(api.createFlagOnPage.mock.calls[0][1]).toMatchObject({ classification: 'constructed_4', surveyed_mark: 'number_only' })
   })
 
-  it('Apply template is off with nothing selected, and PATCHes each selected flag', async () => {
+  it('Apply template is off with nothing selected, and changes every selected flag in one call', async () => {
     flags = row()
     await renderLoaded({ pages: PAGES })
     const apply = screen.getByRole('button', { name: /Apply template/ })
@@ -1048,10 +1053,10 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
     expect(screen.getByTestId('selection-count')).toHaveTextContent('3 flags selected (3 on this page)')
     await userEvent.click(apply)
     await userEvent.click(screen.getByRole('menuitem', { name: /Driveway 5×5×7"/ }))
-    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledTimes(3))
-    for (const id of ['f1', 'f2', 'f3']) {
-      expect(api.updateFlag).toHaveBeenCalledWith(id, expect.objectContaining({ classification: 'constructed_7', shape: 'rectangle', dimensions: { L: 5, W: 5 } }))
-    }
+    await waitFor(() => expect(api.updateFlags).toHaveBeenCalledTimes(1))
+    expect(api.updateFlags).toHaveBeenCalledWith(PIR.id, ['f1', 'f2', 'f3'],
+      expect.objectContaining({ classification: 'constructed_7', shape: 'rectangle', dimensions: { L: 5, W: 5 } }))
+    expect(api.updateFlag).not.toHaveBeenCalled()
     expect(await screen.findByText('Driveway 5×5×7" applied to 3 flags.')).toBeInTheDocument()
     // The selection stays
     expect(screen.getByTestId('selection-count')).toHaveTextContent('3 flags selected')
@@ -1065,35 +1070,35 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
     shiftPress(shape(5), ...at(5))
     await userEvent.click(screen.getByRole('button', { name: /Apply template/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: /Standard/ }))
-    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledTimes(5))
+    await waitFor(() => expect(api.updateFlags).toHaveBeenCalledTimes(1))
+    expect(api.updateFlags.mock.calls[0][1]).toHaveLength(5)
+    await screen.findByText(/applied to 5 flags/)
     expect(screen.queryByRole('group', { name: 'Confirm template' })).not.toBeInTheDocument()
 
-    api.updateFlag.mockClear()
+    api.updateFlags.mockClear()
     shiftPress(shape(6), ...at(6))
     await userEvent.click(screen.getByRole('button', { name: /Apply template/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: /Non-assessable X/ }))
     const confirm = screen.getByRole('group', { name: 'Confirm template' })
     expect(confirm).toHaveTextContent('Apply Non-assessable X to 6 flags?')
-    expect(api.updateFlag).not.toHaveBeenCalled()
+    expect(api.updateFlags).not.toHaveBeenCalled()
     await userEvent.click(within(confirm).getByRole('button', { name: 'Apply' }))
-    await waitFor(() => expect(api.updateFlag).toHaveBeenCalledTimes(6))
-    expect(api.updateFlag).toHaveBeenCalledWith('f6', expect.objectContaining({ surveyed_mark: 'cross', surveyed_is_assessable: false }))
+    await waitFor(() => expect(api.updateFlags).toHaveBeenCalledTimes(1))
+    expect(api.updateFlags).toHaveBeenCalledWith(PIR.id, expect.arrayContaining(['f1', 'f6']), expect.objectContaining({ surveyed_mark: 'cross', surveyed_is_assessable: false }))
   })
 
-  it('a refusal mid-way stops there and names the flag', async () => {
+  it('a refusal changes none of them and names the flag', async () => {
     flags = row()
-    api.updateFlag.mockImplementation(async (id, body) => {
-      if (id === 'f3') throw new Error('Internal server error')
-      return { ...flags.find(found => found.id === id), ...body }
-    })
+    api.updateFlags.mockRejectedValue(new Error('Flag #3: This flag is claimed; unlock its IDR first: IDR 003'))
     await renderLoaded()
     click(shape(1), ...at(1))
     shiftPress(shape(5), ...at(5))
     await userEvent.click(screen.getByRole('button', { name: /Apply template/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: /Driveway/ }))
-    expect(await screen.findByText(/Couldn't apply Driveway 5×5×7" to flag #3: Internal server error\. 2 flags were updated; 2 after it were left unchanged\./))
-      .toBeInTheDocument()
-    expect(api.updateFlag.mock.calls.map(([id]) => id)).toEqual(['f1', 'f2', 'f3'])
+    expect(await screen.findByText(
+      'Couldn\'t apply Driveway 5×5×7" : Flag #3: This flag is claimed; unlock its IDR first: IDR 003. No flag was changed.'.replace(' :', ':'),
+    )).toBeInTheDocument()
+    expect(screen.getByTestId('selection-count')).toHaveTextContent('5 flags selected')
   })
 
   it('Shift-click selects the range by display order; Esc and a click on empty page clear it', async () => {
@@ -1136,6 +1141,275 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
     expect(shape(8)).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(screen.queryByTestId('selection-count')).not.toBeInTheDocument()
+  })
+
+  // Slice Bulk Measurement B
+  const menu = () => screen.queryByRole('menu', { name: 'Flag templates' })
+  const SAVED = [
+    { template_id: 't1', scope: 'user', project_id: null, name: 'My usual', patch: { surveyed_thickness: '7in' }, can_edit: true, created_by_name: 'A' },
+    { template_id: 't2', scope: 'project', project_id: 'HWS0023', name: 'Curb side', patch: { defect_codes: ['1'] }, can_edit: false, created_by_name: 'B' },
+  ]
+
+  it('T opens the menu on its first item and 2 applies the second; the pages stay put', async () => {
+    flags = row()
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    const { onPageVisible } = await renderLoaded({ pages: PAGES })
+    await userEvent.keyboard('t')
+    expect(menu()).not.toBeInTheDocument()
+    expect(await screen.findByText('Select one or more flags to apply a template.')).toBeInTheDocument()
+    pick(1)
+    await userEvent.keyboard('t')
+    expect(screen.getByRole('menuitem', { name: /Standard/ })).toHaveFocus()
+    await userEvent.keyboard('9') // none: nothing happens, and the page doesn't scroll
+    expect(menu()).toBeInTheDocument()
+    await userEvent.keyboard('2')
+    await waitFor(() => expect(api.updateFlags).toHaveBeenCalledWith(PIR.id, ['f1'], expect.objectContaining({ classification: 'constructed_7' })))
+    expect(menu()).not.toBeInTheDocument()
+    expect(onPageVisible).not.toHaveBeenCalled()
+    await userEvent.keyboard('2') // with the menu closed it is a page key again
+    await waitFor(() => expect(onPageVisible).toHaveBeenLastCalledWith(2))
+  })
+
+  it('Esc closes the menu and keeps the selection; T typed in a field is a letter', async () => {
+    flags = row()
+    await renderLoaded()
+    click(shape(1), ...at(1))
+    await userEvent.keyboard('t{ArrowDown}')
+    expect(screen.getByRole('menuitem', { name: /Driveway/ })).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(menu()).not.toBeInTheDocument()
+    expect(shape(1)).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.type(screen.getByLabelText('Length (ft)'), 't')
+    expect(menu()).not.toBeInTheDocument()
+  })
+
+  it("lists the saved templates with their scope, applies one, and offers Edit and Delete only on what one may change", async () => {
+    flags = row()
+    api.listFlagTemplates.mockResolvedValue(SAVED)
+    await renderLoaded()
+    expect(api.listFlagTemplates).not.toHaveBeenCalled() // read when first opened
+    click(shape(1), ...at(1))
+    await userEvent.keyboard('t')
+    const mine = await screen.findByRole('menuitem', { name: /^My usual/ })
+    expect(mine).toHaveTextContent('Personal')
+    expect(screen.getByRole('menuitem', { name: /^Curb side/ })).toHaveTextContent('Project')
+    expect(screen.getByRole('menuitem', { name: 'Delete My usual' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Delete Curb side' })).not.toBeInTheDocument()
+    await userEvent.click(mine)
+    await waitFor(() => expect(api.updateFlags).toHaveBeenCalledWith(PIR.id, ['f1'], { surveyed_thickness: '7in' }))
+  })
+
+  it('saves the one selected flag as a template; sharing is offered to an OE, an RE or an admin only', async () => {
+    flags = row()
+    api.createFlagTemplate.mockRejectedValueOnce(new Error('A template of this name already exists in this scope'))
+      .mockResolvedValueOnce({ ...SAVED[1], name: 'Standard pilot' })
+    const { unmount } = await renderLoaded()
+    click(shape(1), ...at(1))
+    await userEvent.keyboard('t')
+    await userEvent.click(screen.getByRole('menuitem', { name: /Save selection as template/ }))
+    expect(screen.queryByRole('radio', { name: /Everyone on HWS0023/ })).not.toBeInTheDocument()
+    unmount()
+
+    await renderLoaded({ bundleWriter: true })
+    click(shape(1), ...at(1))
+    await userEvent.keyboard('t')
+    await userEvent.click(screen.getByRole('menuitem', { name: /Save selection as template/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Save as template' })
+    await userEvent.type(within(dialog).getByLabelText('Name'), ' Standard pilot ')
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Everyone on HWS0023' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('already exists')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(api.createFlagTemplate).toHaveBeenLastCalledWith('HWS0023', {
+      scope: 'project', name: 'Standard pilot',
+      patch: { shape: 'rectangle', dimensions: { L: 5, W: 5 }, classification: 'constructed_4', surveyed_thickness: '4in',
+        surveyed_mark: 'number_only', surveyed_is_assessable: true, surveyed_non_assessable_reason: null, defect_codes: [] },
+    })
+  })
+
+  it('takes exactly one flag to save one', async () => {
+    flags = row()
+    await renderLoaded()
+    click(shape(1), ...at(1))
+    ctrlPress(shape(2), ...at(2))
+    await userEvent.keyboard('t')
+    expect(screen.getByRole('menuitem', { name: /Save selection as template/ })).toBeDisabled()
+  })
+
+  it("renames one, replacing what it writes only when asked, and deletes one after asking", async () => {
+    flags = row()
+    api.listFlagTemplates.mockResolvedValue(SAVED)
+    api.updateFlagTemplate.mockImplementation(async (id, values) => ({ ...SAVED[0], ...values }))
+    api.deleteFlagTemplate.mockResolvedValue(undefined)
+    await renderLoaded()
+    click(shape(1), ...at(1))
+    const edit = async () => {
+      await userEvent.keyboard('t')
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit My usual' }))
+      return screen.getByRole('dialog', { name: 'Edit template' })
+    }
+    let dialog = await edit()
+    await userEvent.type(within(dialog).getByLabelText('Name'), ' 7')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.updateFlagTemplate).toHaveBeenCalledWith('t1', { name: 'My usual 7' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    dialog = await edit()
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: "Replace it with flag #1's" }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.updateFlagTemplate).toHaveBeenLastCalledWith('t1',
+      { name: 'My usual', patch: expect.objectContaining({ dimensions: { L: 5, W: 5 }, classification: 'constructed_4' }) }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    await userEvent.keyboard('t')
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete My usual' }))
+    expect(api.deleteFlagTemplate).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(api.deleteFlagTemplate).toHaveBeenCalledWith('t1'))
+  })
+
+  it("a new PIR's first flag starts from the person's last one anywhere, unless they turned that off", async () => {
+    flags = []
+    api.updateFlag.mockImplementation(async (id, body) => ({ ...flag(id), ...body }))
+    const first = await renderLoaded({ userId: 'u1' })
+    await userEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+    click(overlay(), 300, 200)
+    await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalledTimes(1))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Constructed 7"' }))
+    await waitFor(() => expect(window.localStorage.getItem('u1:last_flag')).toContain('"classification":"constructed_7"'))
+    first.unmount()
+
+    const place = async () => {
+      api.createFlagOnPage.mockClear()
+      const view = await renderLoaded({ userId: 'u1' })
+      await userEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+      click(overlay(), 300, 200)
+      await waitFor(() => expect(api.createFlagOnPage).toHaveBeenCalledTimes(1))
+      await screen.findByRole('button', { name: /^Flag #/ })
+      view.unmount()
+      return api.createFlagOnPage.mock.calls[0][1]
+    }
+    expect((await place()).classification).toBe('constructed_7')
+    window.localStorage.setItem('u1:seed_first_flag', 'off')
+    expect((await place()).classification).toBe('constructed_4')
+  })
+
+  describe('Row and Area', () => {
+    const drag = (from, to) => { press(overlay(), ...from); moveTo(...to); release(...to) }
+    const dialog = (name) => screen.getByRole('dialog', { name })
+    const bodies = () => api.createFlagsOnPage.mock.calls[0][1]
+
+    beforeEach(() => { flags = [] })
+
+    it('fills a dragged run with flags edge to edge, adds them in one call and selects them', async () => {
+      await renderLoaded()
+      await userEvent.click(screen.getByRole('button', { name: 'Row' }))
+      press(overlay(), 100, 200)
+      moveTo(500, 240)
+      expect(screen.getByTestId('row-live')).toHaveTextContent('8 flags · 200.00 SF · across')
+      expect(screen.getByTestId('laid-flags').querySelectorAll('polygon')).toHaveLength(8)
+      release(500, 240)
+      const box = dialog('Row of flags')
+      expect(within(box).getByTestId('lay-summary')).toHaveTextContent('8 flags · 200.00 SF')
+      await userEvent.click(within(box).getByRole('button', { name: 'Add 8 flags' }))
+      await waitFor(() => expect(api.createFlagsOnPage).toHaveBeenCalledTimes(1))
+      expect(api.createFlagsOnPage.mock.calls[0][0]).toBe('page-1')
+      expect(bodies()).toHaveLength(8)
+      expect(bodies()[0]).toMatchObject({ display_order: 1, sketch_x: 125, sketch_y: 225, dimensions: { L: 5, W: 5 }, classification: 'constructed_4' })
+      expect(await screen.findByText('8 flags added: #1 to #8.')).toBeInTheDocument()
+      expect(screen.getByTestId('selection-count')).toHaveTextContent('8 flags selected')
+      expect(screen.getByRole('button', { name: 'Row' })).toHaveAttribute('aria-pressed', 'false')
+    })
+
+    it('takes another template with its size, a gap and a typed count', async () => {
+      api.listFlagTemplates.mockResolvedValue([{ ...SAVED[0], name: 'Wide', patch: { shape: 'rectangle', dimensions: { L: 6, W: 4 }, classification: 'constructed_7' } }])
+      await renderLoaded()
+      await userEvent.click(screen.getByRole('button', { name: 'Row' }))
+      drag([100, 200], [500, 240])
+      const box = dialog('Row of flags')
+      await userEvent.selectOptions(within(box).getByLabelText('Template'), await within(box).findByRole('option', { name: 'Wide (personal)' }))
+      expect(within(box).getByLabelText('Length (ft)')).toHaveValue('6')
+      await userEvent.clear(within(box).getByLabelText('Gap (ft)'))
+      await userEvent.type(within(box).getByLabelText('Gap (ft)'), '1')
+      expect(within(box).getByTestId('lay-summary')).toHaveTextContent('5 flags · 120.00 SF')
+      await userEvent.type(within(box).getByLabelText('How many flags'), '3')
+      await userEvent.click(within(box).getByRole('button', { name: 'Add 3 flags' }))
+      await waitFor(() => expect(bodies()).toHaveLength(3))
+      expect(bodies().map(body => body.sketch_x)).toEqual([130, 200, 270])
+      expect(bodies()[0]).toMatchObject({ classification: 'constructed_7', dimensions: { L: 6, W: 4 } })
+    })
+
+    it('starts on a neighbour\'s edge, warns of an overlap and refuses a corner quadrant', async () => {
+      flags = [flag('f1', { sketch_x: 75, sketch_y: 200 }), flag('f2', { display_order: 2, sketch_x: 320, sketch_y: 200 }),
+        flag('f3', { display_order: 3, sketch_x: 700, sketch_y: 210, shape: 'corner_quadrant', dimensions: { H: 2, C: 8.49, R1: 6, R2: 6, A: 0, B: 0 } })]
+      await renderLoaded()
+      await userEvent.click(screen.getByRole('button', { name: 'Row' }))
+      drag([103, 178], [400, 200]) // 0.3 ft off flag 1's top right corner
+      expect(dialog('Row of flags')).toHaveTextContent('Overlaps flag #2.')
+      await userEvent.click(within(dialog('Row of flags')).getByRole('button', { name: /Add 6/ }))
+      await waitFor(() => expect(bodies()[0]).toMatchObject({ display_order: 4, sketch_x: 125, sketch_y: 200 }))
+
+      await userEvent.click(screen.getByRole('button', { name: 'Row' }))
+      drag([500, 180], [900, 220])
+      expect(within(dialog('Row of flags')).getByRole('alert')).toHaveTextContent('Row overlaps corner quadrant #3: end the row before it.')
+      expect(within(dialog('Row of flags')).getByRole('button', { name: /^Add/ })).toBeDisabled()
+    })
+
+    it('keeps the form with the refusal when nothing could be added', async () => {
+      api.createFlagsOnPage.mockRejectedValue(new Error('Flag #2: boom'))
+      await renderLoaded()
+      await userEvent.click(screen.getByRole('button', { name: 'Row' }))
+      drag([100, 200], [300, 240])
+      await userEvent.click(within(dialog('Row of flags')).getByRole('button', { name: 'Add 4 flags' }))
+      expect(await within(dialog('Row of flags')).findByRole('alert')).toHaveTextContent('Flag #2: boom. No flag was added.')
+    })
+
+    it('cuts a drawn area into flags of equal size, and asks again past ten', async () => {
+      await renderLoaded()
+      await userEvent.click(screen.getByRole('button', { name: 'Area' }))
+      click(overlay(), 100, 100)
+      click(overlay(), 400, 103) // nearly level: drawn level
+      click(overlay(), 400, 150)
+      click(overlay(), 101, 150)
+      await userEvent.keyboard('{Enter}')
+      const box = dialog('Flags in this area')
+      expect(within(box).getByRole('alert')).toHaveTextContent('Type how many flags')
+      await userEvent.type(within(box).getByLabelText('How many flags'), '6')
+      expect(within(box).getByTestId('lay-summary')).toHaveTextContent('6 flags · 150.00 SF · 25.00 SF each')
+      await userEvent.type(within(box).getByLabelText('How many flags'), '{Backspace}12')
+      await userEvent.click(within(box).getByRole('button', { name: 'Add 12 flags' }))
+      expect(box).toHaveTextContent('This will add 12 flags. Are you sure?')
+      expect(api.createFlagsOnPage).not.toHaveBeenCalled()
+      await userEvent.click(within(box).getByRole('button', { name: 'Yes, add 12' }))
+      await waitFor(() => expect(bodies()).toHaveLength(12))
+      expect(bodies()[0]).toMatchObject({ shape: 'rectangle', dimensions: { L: 2.5, W: 5 }, sketch_x: 112.5, sketch_y: 125 })
+    })
+
+    it('Esc leaves the drawing; closing the form goes back to it', async () => {
+      await renderLoaded()
+      await userEvent.click(screen.getByRole('button', { name: 'Area' }))
+      click(overlay(), 100, 100)
+      click(overlay(), 400, 100)
+      await userEvent.keyboard('{Enter}')
+      expect(await screen.findByText('An area takes three corners or more.')).toBeInTheDocument()
+      click(overlay(), 400, 150)
+      await userEvent.click(screen.getByRole('button', { name: 'Finish area' }))
+      await userEvent.click(within(dialog('Flags in this area')).getByRole('button', { name: 'Cancel' }))
+      expect(screen.getByTestId('area-drawing')).toBeInTheDocument()
+      await userEvent.keyboard('{Escape}')
+      expect(screen.queryByTestId('lay-bar')).not.toBeInTheDocument()
+      expect(api.createFlagsOnPage).not.toHaveBeenCalled()
+    })
+
+    it('needs a scale, and a writer', async () => {
+      const { unmount } = await renderLoaded({ pages: [page(1), page(2, { scale_px_per_ft: null })] })
+      await userEvent.click(screen.getByRole('button', { name: 'Area' }))
+      press(screen.getAllByTestId('sketch-overlay')[1], 300, 200)
+      expect(await screen.findByText(`Page 2: ${NO_SCALE_REASON}`)).toBeInTheDocument()
+      unmount()
+      await renderLoaded({ writer: false })
+      expect(screen.queryByRole('button', { name: 'Row' })).not.toBeInTheDocument()
+    })
   })
 
   it('a reader gets no template menu', async () => {

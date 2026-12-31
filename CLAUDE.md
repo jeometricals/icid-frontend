@@ -45,7 +45,7 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
 - React Router for navigation (`useNavigate`, `<Navigate>`, `<Link>`), never `window.location`.
 - **Navigation.** Every signed-in page renders inside `AppLayout` (`App.jsx`), which supplies the app header: the
   ICID Co. logo (a link to `/projects`) and the user menu (`UserMenu`: the user's name, opening a dropdown with
-  their signature, Change password and Sign Out; a new entry is one more object in its `items` list). Pages don't render a header of their own,
+  their signature, Change password, whether a new PIR starts from their last flag, and Sign Out; a new entry is one more object in its `items` list). Pages don't render a header of their own,
   and size their root with `flex-1` (the layout owns the screen height), not `min-h-screen`.
   - A page deep inside a project shows `GoToProjectButton` beside its Back button, unless Back already goes to the
     project page.
@@ -1004,8 +1004,12 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
         templated): its classification (mark, assessable and reason, thickness, added in field, existing), pay item (a
         null one isn't sent, so the backend's non-assessable default still applies), rotation and defect codes, and its
         dimensions when it is of the armed shape (`newFlagValues(shape, point, flags, last)`). Never its place, number or
-        reported quantity. A corner quadrant is never inherited from (`inheritsFrom`). Held in the workspace's state only:
-        a reload starts from the defaults. No "inherited" badge.
+        reported quantity. A corner quadrant is never inherited from (`inheritsFrom`). Held in the workspace's state:
+        a reload of a PIR with flags starts from the defaults. No "inherited" badge.
+      - **Across PIRs** (Slice B; `lib/lastFlag.js`): the last saved flag is also kept in this browser per user
+        (`{userId}:last_flag`, without its pay item; never an existing flag, a tree or a corner quadrant), and the first
+        flag of a PIR without flags starts from it. The user menu's "New PIR starts from my last flag: On / Off" turns
+        it off (`{userId}:seed_first_flag`).
       - **Selection:** a click selects one flag (replacing the selection), Ctrl / Cmd-click toggles one, Shift-click adds
         the page's flags from the last clicked to this one by display order (`rangeIds`; just this one when the last
         clicked is on another page). Esc clears it, after leaving calibration or an armed shape first; so does a click on
@@ -1014,9 +1018,28 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
         page in view; no page count on a one-page PIR), Clear, and "Apply template ▾" (off with nothing selected): the
         three built-in templates (Standard 5×5×4", Driveway 5×5×7", Non-assessable X), each a flag PATCH body with
         `is_existing: false` and no pay item. Up to 5 flags apply at once, more ask inline first ("Apply X to 6
-        flags?"). `applyTemplate` PATCHes one flag at a time (page, then display order), "Updating 3 of 7…", and stops
-        at the first refusal, naming the flag and how many were updated and left. The selection stays; the flags are
-        read again only when one was bundled. No bulk endpoint, no user-defined templates (Slice B).
+        flags?"). `updateFlags` changes them in one call ("Updating 7 flags…"), all or none: a refusal names the flag
+        and says that none was changed; more than 200 (`MAX_TEMPLATE_FLAGS`) aren't sent. The selection stays; the flags
+        are read again only when one was bundled. **`T` opens the menu** on its first item (a toast when nothing is
+        selected); while it is open the keys are its own: 1 to 3 pick the built-in ones (other digits do nothing, so
+        the page doesn't scroll), arrows, Home, End, Esc.
+      - **Saved templates** (Slice B; `services/flagTemplates.js`, `useFlagTemplates`, `TemplateModal`): "My templates"
+        in the same menu, read each time it opens: the person's own (Personal) and the project's (Project), with Edit and
+        Delete where the backend's `can_edit` says so. "Save selection as template…" takes exactly one selected flag
+        (not a corner quadrant): `patchFrom` keeps its shape and size, classification, thickness, mark, assessability
+        and defect codes. Sharing with the project is offered to an OE, an RE or an admin (`bundleWriter`). Editing
+        renames it, and replaces what it writes with the selected flag's only when ticked. Changing or deleting one
+        changes no flag. Admins also get `/admin/projects/:projectId/templates` (`AdminFlagTemplatesPage`, "Templates" on
+        an All Projects row): the shared ones, with Rename and Delete.
+      - **Row and Area** (Slice B; `lib/layFlags.js`, `useLaying`, `LayPopover`, `LayBar`; writers only): several flags
+        laid at once and added in one call (`createFlagsOnPage`, all or none, at most 100), then selected.
+        - **Row:** a drag gives the start, the way it runs (the longer side) and the side of the line; the form gives the
+          template (whose rectangle fills the size), length, width, gap and count, empty for as many as the run holds. Its
+          ends are pulled onto a flag's corner or edge within 0.5 ft (not with Shift).
+        - **Area:** corners clicked in order, nearly level sides drawn level; cut across the run into N pieces of equal
+          area (`areaPieces`: a binary search per cut). Square pieces are rectangles, others polygons. Refused: under 1 SF
+          each, or a cut that would split a piece in two. More than 10 asks once more.
+        - Overlapping ordinary flags is a warning; a corner quadrant, or running off the page, refuses.
     - **`CornerQuadrantCard`** (Slice Y5; `lib/cornerQuadrant.js`): a corner-quadrant flag's measure, in `FlagPanel` in
       place of the dimension inputs. The OE sheet's diagram as inline SVG (A1, R₁, R₂, A, B, H, C), six inputs two to a
       row (H and C, the arc; R1 and R2, the triangle; A and B, the correction, "Enter 0 if none"), each checked as typed
