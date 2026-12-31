@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import BundleModal from '../BundleModal'
 import BundlePanel, { FROZEN_UNBUNDLE } from '../BundlePanel'
 import CurbControl, { CURB_HINT } from '../CurbControl'
 import SegmentPanel from '../SegmentPanel'
+import { SLOW_SAVE_MS, STILL_SAVING } from '../../SavingIndicator'
 import * as api from '../../../services/api'
 
 vi.mock('../../../services/api', () => ({
@@ -198,5 +199,65 @@ describe('CurbControl and SegmentPanel (Slice Y4a)', () => {
     render(<SegmentPanel segment={SEGMENT} lfItems={LF} writer={false} onSaved={vi.fn()} onDeleted={vi.fn()} />)
     expect(screen.queryByRole('button', { name: /Delete curb/ })).not.toBeInTheDocument()
     expect(screen.getByLabelText('Type')).toBeDisabled()
+  })
+})
+
+describe('while a bundle is saved or broken up (Phase 2c)', () => {
+  const held = () => { let go; const promise = new Promise(resolve => { go = resolve }); return { promise, go } }
+  const DRAWN = { vertices: [{ x: 75, y: 75 }, { x: 175, y: 75 }, { x: 175, y: 125 }, { x: 75, y: 125 }],
+    segments: [0, 1, 2, 3].map(i => ({ from: i, to: (i + 1) % 4, kind: 'line' })) }
+
+  it.each([['rectangles', { measured: [{ L: 10, W: 5 }] }], ['a drawn outline', { drawn: DRAWN }]])(
+    'the window stays, "Saving…", until the flags are read again: %s', async (_, props) => {
+      const [saved, read] = [held(), held()]
+      api.bundleFlags.mockReturnValue(saved.promise)
+      const onBundled = vi.fn(() => read.promise)
+      render(<BundleModal page={PAGE} flags={[A, B]} onClose={vi.fn()} onBundled={onBundled} {...props} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Bundle' }))
+      const saving = () => screen.getByRole('button', { name: 'Saving…' })
+      expect(saving()).toBeDisabled()
+      expect(saving()).toHaveAttribute('aria-busy', 'true')
+      expect(within(saving()).getByTestId('busy-spinner')).toBeInTheDocument()
+      await act(async () => saved.go(bundle()))
+      expect(onBundled).toHaveBeenCalledWith(bundle())
+      expect(saving()).toBeDisabled() // saved, but the flags aren't back yet
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+      await act(async () => read.go())
+    })
+
+  it('says it is still going after 15 seconds, not before, and a refusal puts the button back', async () => {
+    vi.useFakeTimers()
+    try {
+      let refuse
+      api.bundleFlags.mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+      render(<BundleModal page={PAGE} flags={[A, B]} measured={[{ L: 10, W: 5 }]} onClose={vi.fn()} onBundled={vi.fn()} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Bundle' }))
+      act(() => vi.advanceTimersByTime(SLOW_SAVE_MS - 1))
+      expect(screen.queryByText(STILL_SAVING)).not.toBeInTheDocument()
+      act(() => vi.advanceTimersByTime(1))
+      expect(screen.getByText(STILL_SAVING)).toBeInTheDocument()
+      await act(async () => refuse(new Error('The flags changed meanwhile')))
+      expect(screen.queryByText(STILL_SAVING)).not.toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('The flags changed meanwhile')
+      expect(screen.getByRole('button', { name: 'Bundle' })).toBeEnabled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('unbundling says so until the flags are read again', async () => {
+    const [gone, read] = [held(), held()]
+    api.getMeasurement.mockResolvedValue(bundle())
+    api.unbundleMeasurement.mockReturnValue(gone.promise)
+    const onUnbundled = vi.fn(() => read.promise)
+    render(<BundlePanel measurementId="m1" number={1} flags={[A, B]} onChanged={vi.fn()} onUnbundled={onUnbundled} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Unbundle/ }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unbundle' }))
+    const busy = () => screen.getByRole('button', { name: 'Unbundling…' })
+    expect(busy()).toBeDisabled()
+    await act(async () => gone.go())
+    expect(onUnbundled).toHaveBeenCalled()
+    expect(busy()).toHaveAttribute('aria-busy', 'true')
+    await act(async () => read.go())
   })
 })

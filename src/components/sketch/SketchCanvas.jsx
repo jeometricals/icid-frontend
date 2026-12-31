@@ -13,7 +13,7 @@ import { rotatedSize, toNativeCoords } from '../../lib/pageGeometry'
 import { overlapArea } from '../../lib/stripGeometry'
 import EyeToggle from './EyeToggle'
 import OutlineLayer from './OutlineLayer'
-import { labelPoint, outlineArea, outlineOf } from '../../lib/polygonOutline'
+import { labelPoint, membersLabelPoint, outlineArea, outlineOf } from '../../lib/polygonOutline'
 import {
   SNAP_FT, claimedFlagIds, dragDimensions, framePlacement, handlePoints, isCornerQuadrant, measurementLines,
   placementAfter, reshapeProblem, snapOutline,
@@ -787,12 +787,12 @@ export default function SketchCanvas({
           {bundles.map(bundle => {
             const members = drawn.filter(({ flag }) => bundle.flagIds.includes(flag.id))
             if (members.length === 0) return null
-            const box = boundsOf(members.flatMap(({ outline }) => outline))
             const picked = bundle.id === selectedBundleId
-            // A drawn outline (Phase 2b) stands for its members' rings; its label stays inside it, and readable
+            // A drawn outline (Phase 2b) stands for its members' rings. Its label, and one of rectangles' (Phase 2c), stays
+            // inside the bundle, and readable
             const traced = scale ? bundle.outline : null
-            const size = traced ? Math.max(text * 0.9, 11 / onScreen) : text * 0.9
-            const spot = traced ? labelPoint(traced) : { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
+            const size = Math.max(text * 0.9, 11 / onScreen)
+            const spot = traced ? labelPoint(traced) : membersLabelPoint(members.map(({ outline }) => outline), scale)
             const label = `M${bundle.number}`
             const open = picked && !overAll && !drawingLine && !calibrating
             const measured = open && !hiddenMeasures.includes(bundle.id)

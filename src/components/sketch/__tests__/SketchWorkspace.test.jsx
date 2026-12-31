@@ -611,6 +611,25 @@ describe('SketchWorkspace — bundles and curbs (Slice Y4a)', () => {
     expect(screen.getByRole('button', { name: 'Bundle M1' })).toBeInTheDocument()
   })
 
+  it('keeps the bundle window open until the flags are read again, and closes it even when they cannot be (Phase 2c)', async () => {
+    api.bundleFlags.mockResolvedValue(BUNDLE)
+    await renderLoaded({ bundleWriter: true })
+    click(flagShape(1), 300, 200)
+    ctrlPress(flagShape(4), 350, 200)
+    await userEvent.click(screen.getByRole('button', { name: 'Bundle flags (2)' }))
+    const dialog = screen.getByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText('Rectangle A length (ft)'), '10')
+    await userEvent.type(within(dialog).getByLabelText('Rectangle A width (ft)'), '5')
+    let fail
+    api.listFlags.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Bundle' }))
+    await waitFor(() => expect(fail).toBeDefined())
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    fail(new Error('offline'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByText(/Couldn't read the flags again: offline/)).toBeInTheDocument()
+  })
+
   it("won't bundle a corner quadrant, saying why (Slice Y5)", async () => {
     flags = [flag('f1'), flag('f4', { display_order: 4, sketch_x: 350, shape: 'corner_quadrant',
       dimensions: { H: 2, C: 8, R1: 6, R2: 6, A: 0, B: 0 } })]

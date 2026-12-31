@@ -3,6 +3,7 @@ import { bundleFlags } from '../../services/api'
 import { bundleProblem, driftText, driftedFlags, outerArea, rectanglesProblem } from '../../lib/bundleGeometry'
 import { flagsOutside, outlineArea, outlineProblem, outlineSummary } from '../../lib/polygonOutline'
 import Modal from '../Modal'
+import { BusyLabel, SlowSaveNote } from '../SavingIndicator'
 import OutlineSides from './OutlineSides'
 import RectanglesEditor, { BLANK_RECTANGLE, parseRectangles } from './RectanglesEditor'
 
@@ -17,8 +18,10 @@ export const DRAW_FIRST = 'Draw the outline on the page first'
  * "Polygon + arcs" (Phase 2b) takes an outline drawn on the page instead: onDraw closes this for the drawing and Enter
  * there opens it again with `drawn`, whose sides, area and difference from the flags' own total show here, with a warning
  * (never a refusal) naming the flags that reach outside it. Only Bundle saves.
+ * While it saves, and until onBundled is done (the workspace reads its flags again: Phase 2c), it stays open with
+ * "Saving…" on its button, and says so after 15 seconds.
  * Props: page (pir_page_id, scale_px_per_ft), flags (the selected ones), measured ([{L, W}] from the Measure tool, to
- * start from; none: a blank rectangle), drawn (an outline drawn on the page, or null), onDraw(), onClose, onBundled(measurement).
+ * start from; none: a blank rectangle), drawn (an outline drawn on the page, or null), onDraw(), onClose, onBundled(measurement) (awaited; it closes this).
  */
 export default function BundleModal({ page, flags, measured = [], drawn = null, onDraw, onClose, onBundled }) {
   const [rectangles, setRectangles] = useState(() => (measured.length > 0
@@ -39,7 +42,7 @@ export default function BundleModal({ page, flags, measured = [], drawn = null, 
     setBusy(true)
     setError(null)
     try {
-      onBundled(await bundleFlags(page.pir_page_id, ordered.map(flag => flag.id), polygon ? outline : parseRectangles(rectangles)))
+      await onBundled(await bundleFlags(page.pir_page_id, ordered.map(flag => flag.id), polygon ? outline : parseRectangles(rectangles)))
     } catch (err) {
       setError(err.message)
       setBusy(false)
@@ -54,8 +57,8 @@ export default function BundleModal({ page, flags, measured = [], drawn = null, 
       footer={(
         <>
           <button type="button" onClick={onClose} disabled={busy} className="btn-secondary">Cancel</button>
-          <button type="button" onClick={submit} disabled={busy || Boolean(problem)} className="btn-primary">
-            {busy ? 'Bundling...' : 'Bundle'}
+          <button type="button" onClick={submit} disabled={busy || Boolean(problem)} aria-busy={busy} className="btn-primary">
+            {busy ? <BusyLabel>Saving…</BusyLabel> : 'Bundle'}
           </button>
         </>
       )}
@@ -117,6 +120,7 @@ export default function BundleModal({ page, flags, measured = [], drawn = null, 
         </p>
       ))}
       {problem && <p className="mt-3 text-sm text-gray-700" data-testid="bundle-problem">{problem}</p>}
+      {busy && <SlowSaveNote />}
       {error && <p role="alert" className="mt-3 text-sm text-red-600">Couldn't bundle the flags: {error}</p>}
     </Modal>
   )

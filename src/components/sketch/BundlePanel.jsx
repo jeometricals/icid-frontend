@@ -5,6 +5,7 @@ import { shortDate } from '../../lib/shortDate'
 import { driftText } from '../../lib/bundleGeometry'
 import { isPolygon, outlineBody, outlineProblem, outlineSummary } from '../../lib/polygonOutline'
 import ConfirmDialog from '../ConfirmDialog'
+import { BusyLabel, SlowSaveNote } from '../SavingIndicator'
 import OutlineSides from './OutlineSides'
 import RectanglesEditor, { parseRectangles } from './RectanglesEditor'
 
@@ -35,7 +36,8 @@ function assessmentOf(bundle, flags) {
  * flags' assessment isn't shown.
  * A bundle whose outline was drawn on the page (Phase 2b) lists its sides instead, each turned into an arc or a line here
  * (OutlineSides); its corners and arcs are dragged on the page. Either is the re-measurement, saved at once.
- * Props: measurementId, number, flags (the PIR's, for the members' numbers), scale (its page's px/ft), office, onChanged(measurement), onUnbundled().
+ * Props: measurementId, number, flags (the PIR's, for the members' numbers), scale (its page's px/ft), office, onChanged(measurement), onUnbundled() (awaited: the question stays
+ * open, "Unbundling…", until the workspace has read its flags again and closes this).
  */
 export default function BundlePanel({ measurementId, number, flags, scale = null, office = true, onChanged, onUnbundled }) {
   const [bundle, setBundle] = useState(null)
@@ -93,9 +95,7 @@ export default function BundlePanel({ measurementId, number, flags, scale = null
       setBusy(false)
       return
     }
-    setBusy(false)
-    setConfirming(null)
-    onUnbundled?.()
+    await onUnbundled?.()
   }
 
   return (
@@ -215,6 +215,8 @@ export default function BundlePanel({ measurementId, number, flags, scale = null
           onConfirm={unbundle}
           onCancel={() => setConfirming(null)}
           busy={busy}
+          busyLabel={<BusyLabel>Unbundling…</BusyLabel>}
+          busyNote={<SlowSaveNote />}
           error={confirming.error}
         />
       )}

@@ -4,6 +4,7 @@
 // checks and area as the backend's api/services/polygon_outline.py (both test suites share polygonOutlines.json): the
 // vertices' shoelace area plus each arc's segment by the OE sheet's coefficients, at the page's px/ft.
 
+import { SLAB_TOLERANCE_FT } from './bundleGeometry'
 import { COEF_TABLE } from './cornerQuadrant'
 import { boundsOf, flagOutline } from './flagGeometry'
 import { overlapArea, segmentsMeet, signedArea } from './stripGeometry'
@@ -17,6 +18,8 @@ const FIRST_BULGE = 0.1
 // Steps an arc is checked in (the backend's), and drawn in
 const CHECK_STEPS = 16
 const DRAW_STEPS = 48
+// Points along each side of a flag that stand for it, when a bundle's edge is worked out
+const RIM_STEPS = 8
 // Less of a flag than this inside the outline, and the bundle's window says so
 const COVERED = 0.99
 
@@ -221,22 +224,21 @@ function clearance(point, path) {
   }))
 }
 
-/**
- * Where an outline's label sits: its centroid when that is inside it, else (a C, an L) the nearest place to it with
- * room round it: of a grid over the outline, the points at least 0.6 as far from its sides as the roomiest one.
- */
-export function labelPoint(outline) {
-  const path = outline.vertices.flatMap((_, index) => sidePath(outline, index, CHECK_STEPS).slice(0, -1))
+// A path's centroid and area, or null for one that encloses nothing
+function centroidOf(path) {
   const area = signedArea(path)
-  const box = boundsOf(path)
-  if (Math.abs(area) < 1e-9) return { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
+  if (Math.abs(area) < 1e-9) return null
   const sum = path.reduce((total, p, index) => {
     const q = path[(index + 1) % path.length]
     const turn = p.x * q.y - q.x * p.y
     return { x: total.x + (p.x + q.x) * turn, y: total.y + (p.y + q.y) * turn }
   }, { x: 0, y: 0 })
-  const centroid = { x: sum.x / (6 * area), y: sum.y / (6 * area) }
-  if (inside(centroid, path)) return centroid
+  return { x: sum.x / (6 * area), y: sum.y / (6 * area), area: Math.abs(area) }
+}
+
+// The nearest place to a centroid with room round it: of a grid over the box, the points within the shape at least 0.6 as
+// far from its edge as the roomiest one; the centroid when the grid finds none
+function roomyPoint(centroid, box, within, roomAt) {
   const steps = 24
   const spots = []
   for (let i = 0; i < steps; i += 1) {
@@ -244,7 +246,7 @@ export function labelPoint(outline) {
       const spot = {
         x: box.minX + ((i + 0.5) / steps) * (box.maxX - box.minX), y: box.minY + ((j + 0.5) / steps) * (box.maxY - box.minY),
       }
-      if (inside(spot, path)) spots.push({ ...spot, room: clearance(spot, path) })
+      if (within(spot)) spots.push({ ...spot, room: roomAt(spot) })
     }
   }
   if (spots.length === 0) return centroid
@@ -252,4 +254,62 @@ export function labelPoint(outline) {
   const away = (spot) => Math.hypot(spot.x - centroid.x, spot.y - centroid.y)
   const { x, y } = spots.filter(({ room }) => room >= roomy).reduce((best, spot) => (away(spot) < away(best) ? spot : best))
   return { x, y }
+}
+
+const middleOf = (box) => ({ x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 })
+
+/**
+ * Where an outline's label sits: its centroid when that is inside it, else (a C, an L) the nearest place to it with
+ * room round it (roomyPoint).
+ */
+export function labelPoint(outline) {
+  const path = outline.vertices.flatMap((_, index) => sidePath(outline, index, CHECK_STEPS).slice(0, -1))
+  const centroid = centroidOf(path)
+  if (!centroid) return middleOf(boundsOf(path))
+  const at = { x: centroid.x, y: centroid.y }
+  if (inside(at, path)) return at
+  return roomyPoint(at, boundsOf(path), (spot) => inside(spot, path), (spot) => clearance(spot, path))
+}
+
+// The places along the edge of several flags taken together: points along each one's sides, but for those where another
+// flag carries on past the side (within the gap flags of a bundle may have between them)
+function rimOf(outlines, gap) {
+  const rim = []
+  outlines.forEach((path, own) => {
+    const middle = centroidOf(path)
+    path.forEach((a, index) => {
+      const b = path[(index + 1) % path.length]
+      const length = Math.hypot(b.x - a.x, b.y - a.y)
+      if (!middle || length < 1e-9) return
+      let normal = { x: (b.y - a.y) / length, y: (a.x - b.x) / length }
+      if ((middle.x - a.x) * normal.x + (middle.y - a.y) * normal.y > 0) normal = { x: -normal.x, y: -normal.y }
+      for (let step = 0.5; step < RIM_STEPS; step += 1) {
+        const at = { x: a.x + ((b.x - a.x) * step) / RIM_STEPS, y: a.y + ((b.y - a.y) * step) / RIM_STEPS }
+        const past = { x: at.x + normal.x * gap * 2, y: at.y + normal.y * gap * 2 }
+        if (!outlines.some((other, index2) => index2 !== own && inside(past, other))) rim.push(at)
+      }
+    })
+  })
+  return rim
+}
+
+/**
+ * Where the label of a bundle measured in rectangles sits (Phase 2c): the rectangles have no place on the page, so its
+ * flags' outlines taken together stand for it, by labelPoint's rule. Flags may be SLAB_TOLERANCE_FT apart, so a centroid
+ * in such a gap is still inside.
+ * Takes the flags' outlines on the page (native pixels) and the page's px/ft (null without a scale).
+ */
+export function membersLabelPoint(outlines, scale) {
+  const box = boundsOf(outlines.flat())
+  const parts = outlines.map(centroidOf).filter(Boolean)
+  const total = parts.reduce((sum, { area }) => sum + area, 0)
+  if (!total) return middleOf(box)
+  const at = {
+    x: parts.reduce((sum, { x, area }) => sum + x * area, 0) / total, y: parts.reduce((sum, { y, area }) => sum + y * area, 0) / total,
+  }
+  const gap = Math.max(SLAB_TOLERANCE_FT * (scale ?? 1), 1e-6)
+  const within = (spot) => outlines.some(path => inside(spot, path))
+  if (within(at) || outlines.some(path => clearance(at, path) <= gap)) return at
+  const rim = rimOf(outlines, gap)
+  return roomyPoint(at, box, within, (spot) => Math.min(...rim.map(({ x, y }) => Math.hypot(spot.x - x, spot.y - y))))
 }
