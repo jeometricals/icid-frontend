@@ -1156,6 +1156,13 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
   - **Measure** (`lib/measureArrows.js`, `MeasureBar`, `ArrowPopover`; whoever bundles): arrows dragged corner to corner, each
     with its measured feet, a length then a width per rectangle, up to three; they fill in `BundleModal`'s outline and are not
     saved. An end snaps to a flag's corner within 10 screen px, never over half a foot; Shift turns snapping off.
+  - **Draw outline** (Phase 2b; `lib/polygonOutline.js`, `OutlineLayer`, `OutlineBar`, `OutlineSides`; whoever bundles): the
+    selected flags' outline drawn on their page, a corner a click, snapped to flags' corners (Shift: freely). A side asks
+    its measured length unless both its ends snapped; Shift-click makes it an arc, bulging outward. Enter opens
+    `BundleModal` ("Polygon + arcs") with it, and only Bundle saves. A bundle so drawn shows its outline (dashed while it
+    needs re-measuring) and, selected, is reshaped by its handles or from `BundlePanel`, each change saved at once. The
+    geometry is the backend's `polygon_outline.py`, in page pixels: `polygonOutlines.json` is a copy of its
+    `tests/fixtures/polygon_outlines.json`, so change both. Readers see the members' rings.
   - **Drift:** a bundle whose share takes a flag over 25% from the size it was first saved with says so, in the modal and the
     bundle's panel; it never blocks, and flags from before 067 have no first size.
   - **Zoom** (`useSketchZoom`, `lib/sketchView.js`): 25% to 400%, all pages together; 100% fills the column, Fit shows a whole

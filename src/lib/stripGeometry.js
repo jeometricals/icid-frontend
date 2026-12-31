@@ -11,7 +11,7 @@ export const MAX_STRIP_POINTS = 200
 export const OUTSIDE_TOLERANCE_SF = 0.01
 
 // A polygon's signed area (shoelace): positive when its points run anticlockwise with y up
-function signedArea(points) {
+export function signedArea(points) {
   return points.reduce((sum, p, i) => {
     const q = points[(i + 1) % points.length]
     return sum + p.x * q.y - q.x * p.y
@@ -112,7 +112,7 @@ export function stripFrontageFt(points, scale) {
 }
 
 // Whether two segments meet, touching included
-function segmentsMeet(a, b, c, d) {
+export function segmentsMeet(a, b, c, d) {
   const d1 = cross(c, d, a)
   const d2 = cross(c, d, b)
   const d3 = cross(a, b, c)

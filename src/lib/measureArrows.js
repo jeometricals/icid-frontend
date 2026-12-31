@@ -8,6 +8,8 @@ import { MAX_RECTANGLES } from './bundleGeometry'
 // How near a flag's corner an arrow's end is pulled onto it: this many screen pixels, but never past this many feet
 export const SNAP_SCREEN_PX = 10
 export const SNAP_MAX_FT = 0.5
+// An outline's corner (Phase 2b) reaches further, so it still snaps on a page zoomed out
+export const OUTLINE_SNAP_MAX_FT = 1.5
 // How far from square (degrees) two arrows may be and still be a length and a width
 export const SQUARE_WITHIN_DEG = 20
 // An arrow shorter than this (screen px) is a click, not a measurement
@@ -21,7 +23,7 @@ export const cornersOf = (flags, scale) => flags.flatMap(flag => (flag.shape ===
   ? [] : flagOutline(flag, scale)))
 
 /** How far an end snaps, in page pixels. Takes the page's px/ft and how many page pixels one screen pixel is. */
-export const snapDistance = (scale, pagePerScreen) => Math.min(SNAP_SCREEN_PX * pagePerScreen, SNAP_MAX_FT * scale)
+export const snapDistance = (scale, pagePerScreen, maxFt = SNAP_MAX_FT) => Math.min(SNAP_SCREEN_PX * pagePerScreen, maxFt * scale)
 
 /** A point pulled onto the nearest corner within a distance (page pixels), or as it is. */
 export function snapToCorner(point, corners, within) {
