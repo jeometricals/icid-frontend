@@ -61,7 +61,7 @@ export default function LayPopover({
         )}
       </div>
       <p className="flex items-center justify-between text-gray-700">
-        <span data-testid="lay-direction">{row ? 'Runs' : 'Cut along a run'} {across ? 'across' : 'down'} the page</span>
+        <span data-testid="lay-direction">{row ? 'Runs' : 'Flags run'} {across ? 'across' : 'down'} the page</span>
         <button type="button" onClick={() => { setAsking(false); onTurn() }} disabled={busy} className="font-medium underline">Turn</button>
       </p>
       {problem ? <p role="alert" className="text-red-600">{problem}</p> : (

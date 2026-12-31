@@ -1401,6 +1401,14 @@ describe('SketchWorkspace — bulk measurement (Slice Bulk Measurement A)', () =
       expect(api.createFlagsOnPage).not.toHaveBeenCalled()
     })
 
+    it('ends a quick drag where it was let go, before any move was drawn', async () => {
+      await renderLoaded()
+      await userEvent.click(screen.getByRole('button', { name: 'Row' }))
+      press(overlay(), 100, 200)
+      release(300, 240)
+      expect(within(dialog('Row of flags')).getByTestId('lay-summary')).toHaveTextContent('4 flags')
+    })
+
     it('needs a scale, and a writer', async () => {
       const { unmount } = await renderLoaded({ pages: [page(1), page(2, { scale_px_per_ft: null })] })
       await userEvent.click(screen.getByRole('button', { name: 'Area' }))

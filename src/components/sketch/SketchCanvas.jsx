@@ -368,8 +368,11 @@ export default function SketchCanvas({
 
   const release = (e) => {
     if (rowDrag) {
+      // Where it was let go, which a quick drag reaches before its last move is drawn
+      const { from } = rowDrag
+      const to = rowEnd(native(e), e)
       setRowDrag(null)
-      if (Math.hypot(rowDrag.to.x - rowDrag.from.x, rowDrag.to.y - rowDrag.from.y) * onScreen >= MIN_ARROW_SCREEN_PX) onRow?.(rowDrag, pressedAt(e))
+      if (Math.hypot(to.x - from.x, to.y - from.y) * onScreen >= MIN_ARROW_SCREEN_PX) onRow?.({ from, to }, pressedAt(e))
       return
     }
     if (arrowDrag) {

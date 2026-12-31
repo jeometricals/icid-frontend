@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, LayoutTemplate, Pencil, Trash2 } from 'lucide-react'
 import { BUILTIN_FLAG_TEMPLATES, TEMPLATE_CONFIRM_OVER } from '../../data/flagTemplates'
 
@@ -37,6 +37,7 @@ export default function TemplateMenu({
   onApply, onSave, onEdit, onDelete, onClear,
 }) {
   const [confirming, setConfirming] = useState(null) // the template waiting for "Apply"
+  const [place, setPlace] = useState({ top: 0, left: 8 })
   const box = useRef(null)
   const menu = useRef(null)
   const trigger = useRef(null)
@@ -47,6 +48,14 @@ export default function TemplateMenu({
     if (count > TEMPLATE_CONFIRM_OVER) setConfirming(template)
     else onApply(template)
   }
+
+  // Under its button, which T opens it from wherever the toolbar is scrolled to: it is brought into view first
+  useLayoutEffect(() => {
+    if (!open) return
+    trigger.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    const { bottom, left } = trigger.current.getBoundingClientRect()
+    setPlace({ top: bottom, left: Math.max(8, Math.min(left, window.innerWidth - 336)) })
+  }, [open])
 
   // A click outside closes the menu; it opens with the focus on its first item
   useEffect(() => {
@@ -96,7 +105,6 @@ export default function TemplateMenu({
   // The selection changed under a pending confirmation: it no longer asks about the right count
   useEffect(() => { setConfirming(null) }, [count])
 
-  const place = box.current?.getBoundingClientRect()
   const row = (template, extra = null) => (
     <li key={template.id} role="none" className="flex items-center hover:bg-gray-50">
       <button type="button" role="menuitem" onClick={() => pick(template)}
@@ -145,7 +153,7 @@ export default function TemplateMenu({
       {open && (
         <ul ref={menu} role="menu" aria-label="Flag templates"
           className="fixed z-30 mt-1 max-h-[70vh] w-80 overflow-y-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg"
-          style={{ top: place?.bottom ?? 0, left: Math.max(8, Math.min(place?.left ?? 0, window.innerWidth - 336)) }}>
+          style={place}>
           {BUILTIN_FLAG_TEMPLATES.map((template, index) => row(template,
             <kbd aria-hidden="true" className="mr-3 rounded border border-gray-300 px-1.5 text-xs text-gray-500">{index + 1}</kbd>))}
           <li role="none" className="mt-1 border-t border-gray-100 px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
