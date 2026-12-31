@@ -280,14 +280,17 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     saved over values never loaded.
   - **`TitleBlockEditor`** (`pirId`, `titleBlock`, `canEdit`, `onSaved`, `onGone`, `onClose`), a dialog "Title block —
     Page 1": a text field, three date inputs, a compass select (blank is "—"), and a "Streets" group (`STREET_FIELDS`,
-    at most 60 characters each; `WIDTH_FIELDS`, text inputs sent as typed, so the backend's 400 names a bad width). Save is off until something changes
+    at most 60 characters each; `WIDTH_FIELDS`, text inputs sent as typed). Save is off until something changes
     and sends only what changed (`updatePirTitleBlock`, `PATCH /v1/pirs/{id}/title-block`; blank as null, which clears
-    it). A refusal shows under Save; a 404 closes it with "PIR not found" on the page. A soft warning when Date
+    it). It is off too, saying why under the field, while a changed width isn't feet of at least 0 to 2 decimals, or a date
+    is half typed: the browser gives that as blank (`validity.badInput`), which would clear the saved date. A PIR of
+    several pages says the block is page 1's. A refusal shows under Save; a 404 closes it with "PIR not found" on the page. A soft warning when Date
     Excavated is after Date Constructed; nothing stops the save. For anyone who can't write (a demo user, or anyone
-    but an admin on a deleted site) the fields are off and there is no Save. After a save the line and the PIR show
-    the saved block, with a "Title block saved" toast. Under the tax-map width, its source (Slice Y1): "Current source:
-    MapPLUTO 26v2" or "Current source: Manual" (`taxMapSourceLabel` in `lib/taxMap.js`), nothing without one; the
-    backend stamps a width changed here Manual, and the editor never sends a source.
+    but an admin on a deleted site; the dialog says which) the fields are off and there is no Save. After a save the line and the PIR show
+    the saved block, with a "Title block saved" toast, or "Nothing changed" (40.0 typed over 40). Under the widths, the tax-map one's source (Slice Y1): "Tax map width, current source:
+    MapPLUTO 26v2 · fetched 2026-10-27" or "Tax map width, current source: Manual · set 2026-11-05" (`taxMapSourceLabel` and
+    `taxMapWhen` in `lib/taxMap.js`, shared with Site Info), nothing without one, and, for one that isn't Manual, that
+    changing it marks it Manual for good; the backend stamps it, and the editor never sends a source.
 - **As-Builts & Assessments** (Slice C). `/project/:projectId/assessments` (`AssessmentsPage`), reached from the
   "As-Builts & Assessments" link beside the Progress and Assessments page's title, for everyone on the project. A tab
   bar of report types (`REPORT_TABS`; a new report is one more entry), the tab in `?tab=` (none, or an unknown one, is

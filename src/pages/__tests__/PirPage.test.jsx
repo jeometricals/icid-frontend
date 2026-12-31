@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import PirPage, { IMAGE_FAILED_TEXT, NO_PAGES_READ_ONLY, NO_PIR_TEXT, scaleText } from '../PirPage'
 import { UPLOAD_PROMPT } from '../../components/PirUploadModal'
 import { PIR_DEMO_NOTE } from '../../lib/pirs'
+import { DELETED_TITLE, DEMO_TITLE, PAGE_1_NOTE } from '../../components/TitleBlockEditor'
 import * as api from '../../services/api'
 import * as AuthContext from '../../contexts/AuthContext'
 import { DEMO_USER, TEST_USER } from '../../test/users'
@@ -453,6 +454,30 @@ describe('PirPage — title block', () => {
     await userEvent.click(editButton())
     expect(within(editor()).getByLabelText('Contract No.')).toBeDisabled()
     expect(within(editor()).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+  })
+
+  it("tells a member of a deleted site why they can't edit, not that this is demo mode", async () => {
+    property.deleted_at = '2026-10-02T09:00:00'
+    await renderLoaded()
+    await userEvent.click(editButton())
+    expect(within(editor()).getByText(DELETED_TITLE)).toBeInTheDocument()
+    expect(within(editor()).queryByText(DEMO_TITLE)).not.toBeInTheDocument()
+  })
+
+  it('says Nothing changed when what was typed is what was saved', async () => {
+    const block = { pir_page_id: 'page-1', contract_no: 'HWS0023', tax_map_width_ft: 40, tax_map_source: 'mappluto_26v2',
+      tax_map_fetched_at: '2026-10-27T14:00:00Z' }
+    api.getPageTitleBlock.mockResolvedValue(block)
+    api.updatePirTitleBlock.mockResolvedValue({ ...block, pir_id: PIR.id, north_bearing: null })
+    await renderLoaded()
+    await userEvent.click(editButton())
+    expect(within(editor()).getByText('Tax map width, current source: MapPLUTO 26v2 · fetched 2026-10-27')).toBeInTheDocument()
+    expect(within(editor()).getByText(PAGE_1_NOTE)).toBeInTheDocument() // the PIR has several pages
+    await userEvent.type(within(editor()).getByLabelText(/Tax map width/), '.0')
+    await userEvent.click(within(editor()).getByRole('button', { name: 'Save' }))
+    expect(api.updatePirTitleBlock).toHaveBeenCalledWith(PIR.id, { tax_map_width_ft: '40.0' })
+    expect(await screen.findByText('Nothing changed')).toBeInTheDocument()
+    expect(screen.queryByText('Title block saved')).not.toBeInTheDocument()
   })
 
   it('closes and says so when the PIR is gone (404)', async () => {

@@ -41,7 +41,7 @@ import Toast from '../components/Toast'
 import PayItemsReportedSection from '../components/PayItemsReportedSection'
 import SitePayItemsPanel from '../components/SitePayItemsPanel'
 import { readIdrContext } from '../lib/idrSiteContext'
-import TitleBlockEditor from '../components/TitleBlockEditor'
+import TitleBlockEditor, { DELETED_TITLE, DEMO_TITLE, FIELDS as TITLE_BLOCK_FIELDS } from '../components/TitleBlockEditor'
 import SketchWorkspace from '../components/sketch/SketchWorkspace'
 
 export const NO_PIR_TEXT = 'This site has no PIR yet. Add one on the site page first.'
@@ -63,6 +63,7 @@ const titleBlockOf = (pir, annotation) => ({
   frontage_street: annotation?.frontage_street ?? null,
   tax_map_width_ft: annotation?.tax_map_width_ft ?? null,
   tax_map_source: annotation?.tax_map_source ?? null,
+  tax_map_fetched_at: annotation?.tax_map_fetched_at ?? null,
   cc_curb_to_curb_ft: annotation?.cc_curb_to_curb_ft ?? null,
 })
 
@@ -356,12 +357,17 @@ export default function PirPage() {
         <TitleBlockEditor
           pirId={pir.id}
           titleBlock={titleBlock}
+          pageCount={count}
           canEdit={writer}
+          readOnlyNote={user?.is_demo ? DEMO_TITLE : DELETED_TITLE}
           onSaved={(saved) => {
-            setTitleBlock(titleBlockOf({ north_bearing: saved.north_bearing }, saved))
+            const next = titleBlockOf({ north_bearing: saved.north_bearing }, saved)
+            const changed = TITLE_BLOCK_FIELDS.some(field => next[field] !== titleBlock[field])
+            setTitleBlock(next)
             setPir(current => ({ ...current, north_bearing: saved.north_bearing }))
             setDialog(null)
-            setToast('Title block saved')
+            // "40.0" typed over 40 is sent, but is the same width: the backend writes nothing
+            setToast(changed ? 'Title block saved' : 'Nothing changed')
           }}
           onGone={(message) => {
             setDialog(null)
