@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Combine, MoveDiagonal, PenTool, RotateCw, Ruler, Sparkles } from 'lucide-react'
+import { Combine, Grid3x3, MoveDiagonal, PenTool, RotateCw, Rows3, Ruler, Sparkles } from 'lucide-react'
 import {
   confirmFlag, createFeature, createFlagOnPage, createSegment, deleteFlag, updateFeature, getContractItems, getMeasurement, getPageTitleBlock, listFlagNonAssessableAreas, listFlags,
-  listPirFeatures, listPirMatchLines, listPirSegments, putSidewalkStrip, updateFlag, updateMeasurement,
+  listPirFeatures, listPirMatchLines, listPirSegments, putSidewalkStrip, updateFlag, updateFlags, updateMeasurement,
 } from '../../services/api'
 import { awaitsConfirmation, classificationOf } from '../../lib/classification'
 import { isCover, newCoverValues } from '../../lib/covers'
@@ -11,7 +11,9 @@ import { polygonArea } from '../../lib/flagArea'
 import { flagOutline } from '../../lib/flagGeometry'
 import { arrowProblem, drawnFeet, rectanglesFrom } from '../../lib/measureArrows'
 import { storeMode, storedMode } from '../../lib/sketchView'
-import { applyTemplate, rangeIds, selectionText } from '../../lib/flagTemplates'
+import { MAX_TEMPLATE_FLAGS, patchFrom, rangeIds, selectionText } from '../../lib/flagTemplates'
+import { firstFlagSeed, storeLastFlag } from '../../lib/lastFlag'
+import { BUILTIN_FLAG_TEMPLATES } from '../../data/flagTemplates'
 import { isDwu, isSquareFoot, newDwuValues } from '../../lib/dwu'
 import { bundleNumbers } from '../../lib/bundleGeometry'
 import { MAX_VERTICES, isPolygon, outlineArea, outlineBody, outlineOf, outlineProblem } from '../../lib/polygonOutline'
@@ -33,6 +35,8 @@ import CurbControl, { CURB_NO_ROLE, CURB_NO_SCALE } from './CurbControl'
 import DwuPanel from './DwuPanel'
 import FlagPanel from './FlagPanel'
 import FlagsFallbackList from './FlagsFallbackList'
+import LayBar from './LayBar'
+import LayPopover from './LayPopover'
 import MeasureBar from './MeasureBar'
 import OutlineBar from './OutlineBar'
 import SegmentsTable from './SegmentsTable'
@@ -41,8 +45,11 @@ import ShapeToolbar from './ShapeToolbar'
 import SketchCanvas from './SketchCanvas'
 import SketchLegend from './SketchLegend'
 import StripControl, { STRIP_NO_ROLE, STRIP_NO_SCALE } from './StripControl'
-import TemplateMenu from './TemplateMenu'
+import TemplateMenu, { SAVE_ONE_FLAG, SAVE_QUADRANT, TEMPLATE_NO_SELECTION } from './TemplateMenu'
+import TemplateModal from './TemplateModal'
 import ViewControls from './ViewControls'
+import useFlagTemplates from './useFlagTemplates'
+import useLaying from './useLaying'
 import useSketchZoom from './useSketchZoom'
 import Toast from '../Toast'
 
@@ -142,9 +149,14 @@ const typingIn = (e) => e.ctrlKey || e.metaKey || e.altKey
  * caption eases the window (300 ms) to centre its partner line, whose caption lights up for a moment.
  * Bulk measurement (Slice Bulk Measurement A): a new flag inherits the last saved flag's classification, pay item,
  * rotation and defect codes (its dimensions too when the shape matches; lib/flags.js newFlagValues), none on a fresh
- * load. Shift-click adds a range of the page's flags (by display order) to the selection, Esc clears it (after any armed
- * shape), and the selection stays across pages. A writer's toolbar counts it and offers "Apply template" (TemplateMenu:
- * one PATCH per flag, in page then display order, stopping at the first refusal); the selection stays afterwards.
+ * load, but on a PIR without flags, whose first takes the person's last flag from any PIR (Slice Bulk Measurement B;
+ * lib/lastFlag.js, turned off in the user menu). Shift-click adds a range of the page's flags (by display order) to the selection, Esc clears it (after any armed
+ * shape), and the selection stays across pages. A writer's toolbar counts it and offers "Apply template" (TemplateMenu, or
+ * T, then 1, 2 or 3 for a built-in one): every flag in one go (updateFlags), or none when one is refused; the selection
+ * stays afterwards. The menu lists the saved templates too (useFlagTemplates), saves the one selected flag as one and
+ * edits and deletes them (TemplateModal; Slice Bulk Measurement B).
+ * "Row" and "Area" (Slice Bulk Measurement B; useLaying, LayPopover): a dragged run filled with flags edge to edge, and a
+ * drawn area cut into flags of equal size, all added in one go and then selected.
  * Corner quadrants (Slice Corner Quadrant Refinements; SketchCanvas): drawn with a dashed boundary, their R1, R2, H, A
  * and B as dimension lines and C as a label (an eye hides them), the flags they claim striped. A writer drags a
  * selected one's handles to reshape it (saved at once, C unchanged); "Reset to auto" over its panel puts back the
@@ -205,7 +217,11 @@ export default function SketchWorkspace({
   const [lastSaved, setLastSaved] = useState(null)
   const [anchorId, setAnchorId] = useState(initialFlagId)
   const [pageInView, setPageInView] = useState(initialPageNumber)
-  const [templateProgress, setTemplateProgress] = useState(null)
+  const [applying, setApplying] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [templateForm, setTemplateForm] = useState(null) // {template (null for a new one), busy, error}
+  const [deletingTemplate, setDeletingTemplate] = useState(null) // {template, busy, error}
+  const savedTemplates = useFlagTemplates(pir.project_id)
   const [templateRound, setTemplateRound] = useState(0) // bumped after a template or a reshape: the panel reads afresh
   // Corner quadrants reshaped on the sketch (Slice Corner Quadrant Refinements): each one's shape before its first drag,
   // which "Reset to auto" puts back, by flag id
@@ -322,6 +338,29 @@ export default function SketchWorkspace({
     const area = polygonArea(outline)
     return strip && area > 0 ? Math.min(1, overlapArea(outline, strip) / area) : null
   }
+
+  // The last flag saved here, which the next new one inherits from; kept for the next PIR's first flag too
+  const remember = (saved) => {
+    if (!inheritsFrom(saved)) return
+    setLastSaved(saved)
+    storeLastFlag(userId, saved)
+  }
+  const laying = useLaying({
+    pages,
+    flags,
+    templates: [...BUILTIN_FLAG_TEMPLATES, ...(savedTemplates.saved ?? [])],
+    scaleReason: (page) => `Page ${page.page_number}: ${NO_SCALE_REASON}`,
+    onProblem: setActionError,
+    onAdded: (created) => {
+      setFlags(current => [...current, ...created])
+      remember(created.at(-1))
+      setSelectedId(null)
+      setSelectedIds(created.map(flag => flag.id))
+      const [first, last] = [created[0], created.at(-1)]
+      setToast(created.length === 1 ? `Flag #${first.display_order} added.`
+        : `${created.length} flags added: #${first.display_order} to #${last.display_order}.`)
+    },
+  })
 
   const setSelectedId = (id) => {
     setSelectedIds(id ? [id] : [])
@@ -475,6 +514,7 @@ export default function SketchWorkspace({
     cancelCurb()
     stopMeasuring()
     stopTracing()
+    laying.stop()
     setActiveShape(null)
     setPlacing(null)
   }
@@ -626,33 +666,69 @@ export default function SketchWorkspace({
       setReshaped(({ [saved.id]: _, ...rest }) => rest)
     }
     replaceFlag(saved)
-    if (inheritsFrom(saved)) setLastSaved(saved)
+    remember(saved)
   }
 
-  // A template applied to the selected flags, one PATCH at a time; a failure stops it there, naming the flag. The
-  // selection stays, for the next action
+  // A template applied to the selected flags, all in one go or none (a refusal names the flag). The selection stays, for the
+  // next action
   const runTemplate = async (template) => {
     const targets = [...selectedFlags].sort((a, b) => (
       (pageOf(a.pir_page_id)?.page_number ?? 0) - (pageOf(b.pir_page_id)?.page_number ?? 0) || a.display_order - b.display_order))
     if (targets.length === 0) return
-    setActionError(null)
-    setTemplateProgress({ done: 0, total: targets.length })
-    const { saved, failed } = await applyTemplate(targets, template, updateFlag,
-      (done, total) => setTemplateProgress({ done, total }))
-    setTemplateProgress(null)
-    saved.forEach(replaceFlag)
-    if (saved.length > 0 && inheritsFrom(saved[saved.length - 1])) setLastSaved(saved[saved.length - 1])
-    setTemplateRound(round => round + 1)
-    if (failed) {
-      const left = targets.length - saved.length - 1
-      setActionError(`Couldn't apply ${template.name} to flag #${failed.flag.display_order}: ${failed.message}. `
-        + `${saved.length} flag${saved.length === 1 ? ' was' : 's were'} updated`
-        + `${left > 0 ? `; ${left} after it ${left === 1 ? 'was' : 'were'} left unchanged` : ''}.`)
-    } else {
-      setToast(`${template.name} applied to ${saved.length} flag${saved.length === 1 ? '' : 's'}.`)
+    if (targets.length > MAX_TEMPLATE_FLAGS) {
+      setActionError(`A template applies to at most ${MAX_TEMPLATE_FLAGS} flags at once: select fewer.`)
+      return
     }
-    // A bundled flag's change moves its bundle's figures: read the flags again
-    if (targets.some(flag => flag.bundled)) refreshFlags()
+    setActionError(null)
+    setApplying(true)
+    try {
+      const saved = new Map((await updateFlags(pir.id, targets.map(flag => flag.id), template.patch)).map(flag => [flag.id, flag]))
+      setFlags(current => current.map(flag => saved.get(flag.id) ?? flag))
+      remember(saved.get(targets.at(-1).id))
+      setTemplateRound(round => round + 1)
+      setToast(`${template.name} applied to ${targets.length} flag${targets.length === 1 ? '' : 's'}.`)
+      // A bundled flag's change moves its bundle's figures: read the flags again
+      if (targets.some(flag => flag.bundled)) refreshFlags()
+    } catch (err) {
+      setActionError(`Couldn't apply ${template.name}: ${err.message.replace(/\.$/, '')}. No flag was changed.`)
+    }
+    setApplying(false)
+  }
+  const openTemplates = (open) => {
+    setTemplatesOpen(open)
+    if (open) savedTemplates.load()
+  }
+  const saveTemplate = async (values) => {
+    const { template } = templateForm
+    setTemplateForm({ template, busy: true, error: null })
+    try {
+      const saved = await (template ? savedTemplates.update(template.id, values) : savedTemplates.create(values))
+      setTemplateForm(null)
+      setToast(`Template ${saved.name} saved.`)
+    } catch (err) {
+      setTemplateForm({ template, busy: false, error: err.message })
+    }
+  }
+  const deleteTemplate = async () => {
+    const { template } = deletingTemplate
+    setDeletingTemplate({ template, busy: true, error: null })
+    try {
+      await savedTemplates.remove(template.id)
+      setDeletingTemplate(null)
+      setToast(`Template ${template.name} deleted.`)
+    } catch (err) {
+      setDeletingTemplate({ template, busy: false, error: err.message })
+    }
+  }
+  const startLaying = (tool) => {
+    if (laying.tool === tool) {
+      laying.stop()
+      return
+    }
+    leaveModes()
+    setActionError(null)
+    savedTemplates.load()
+    laying.start(tool)
   }
   const clearSelection = () => {
     setSelectedIds([])
@@ -791,9 +867,10 @@ export default function SketchWorkspace({
       return
     }
     try {
-      const created = await createFlagOnPage(page.pir_page_id, newFlagValues(activeShape, point, flags, lastSaved))
+      const created = await createFlagOnPage(page.pir_page_id, newFlagValues(activeShape, point, flags,
+        lastSaved ?? (flags.length === 0 ? firstFlagSeed(userId) : null)))
       setFlags(current => [...current, created])
-      if (inheritsFrom(created)) setLastSaved(created)
+      remember(created)
       setSelectedId(created.id)
     } catch (err) {
       setActionError(`Couldn't add the flag: ${err.message}`)
@@ -857,8 +934,10 @@ export default function SketchWorkspace({
     setToast(`Flag #${flag.display_order} deleted.`)
   }
 
+  const anyMode = calibrating || drawingStrip || drawingCurb || measuring || Boolean(tracing) || Boolean(laying.tool)
+
   // Esc leaves a drawing mode or disarms the shape; Enter finishes a strip or a curb; Delete removes the selected flag;
-  // [ ] and 1-9 scroll between pages
+  // T opens the template menu; [ ] and 1-9 scroll between pages
   useEffect(() => {
     const onKeyDown = (e) => {
       if (typingIn(e)) return
@@ -876,6 +955,12 @@ export default function SketchWorkspace({
         else finishTracing()
         return
       }
+      if (laying.drawing && (e.key === 'Escape' || (e.key === 'Enter' && laying.tool === 'area'))) {
+        e.preventDefault()
+        if (e.key === 'Escape') laying.stop()
+        else laying.finish()
+        return
+      }
       if (drawingCurb && (e.key === 'Escape' || e.key === 'Enter')) {
         e.preventDefault()
         if (e.key === 'Escape') cancelCurb()
@@ -891,6 +976,10 @@ export default function SketchWorkspace({
       } else if (e.key === 'Delete' && writer && selected && !calibrating && !dialogOpen) {
         e.preventDefault()
         remove(selected)
+      } else if (e.key.toLowerCase() === 't' && writer && !anyMode && !applying && !dialogOpen) {
+        e.preventDefault()
+        if (selectedFlags.length === 0) setToast(TEMPLATE_NO_SELECTION)
+        else openTemplates(true)
       } else if (!dialogOpen && pages.length > 0) {
         const current = shown.current ?? 1
         if (e.key === '[' && current > 1) scrollToPage(current - 1)
@@ -915,7 +1004,6 @@ export default function SketchWorkspace({
     })
 
   const bundleReason = !canBundle ? (selectedFlags.length < 2 ? BUNDLE_SELECT : bundleBar) : undefined
-  const anyMode = calibrating || drawingStrip || drawingCurb || measuring || Boolean(tracing)
   const waiting = flags.filter(awaitsConfirmation).map(flag => ({ flag, pageNumber: pageOf(flag.pir_page_id)?.page_number ?? null }))
 
   return (
@@ -931,10 +1019,19 @@ export default function SketchWorkspace({
           dwu={writer}
           office={office}
         />
+        {writer && [['row', 'Row', Rows3, 'Drag along a row to add flags edge to edge'],
+          ['area', 'Area', Grid3x3, 'Draw an area to cut it into flags of equal size']].map(([tool, label, Icon, title]) => (
+            <button key={tool} type="button" aria-pressed={laying.tool === tool} disabled={!canDraw || (anyMode && laying.tool !== tool)}
+              title={title} onClick={() => startLaying(tool)}
+              className={`${TOOL_BUTTON} shrink-0 ${laying.tool === tool ? 'ring-2 ring-sky-600' : ''}`}>
+              <Icon className="h-4 w-4 text-sky-700" />
+              <span>{label}</span>
+            </button>
+        ))}
         <CurbControl
           drawing={drawingCurb}
           points={curbPoints}
-          canDraw={canDrawCurb && !drawingStrip && !calibrating && !measuring && !tracing}
+          canDraw={canDrawCurb && !drawingStrip && !calibrating && !measuring && !tracing && !laying.tool}
           disabledReason={!writer ? CURB_NO_ROLE : CURB_NO_SCALE}
           busy={curbBusy}
           type={curbType}
@@ -987,8 +1084,16 @@ export default function SketchWorkspace({
             countText={selectionText(selectedFlags.length,
               selectedFlags.filter(flag => pageOf(flag.pir_page_id)?.page_number === pageInView).length, pages.length)}
             disabled={anyMode}
-            progress={templateProgress}
+            busy={applying}
+            open={templatesOpen}
+            onOpen={openTemplates}
+            saved={savedTemplates.saved}
+            savedError={savedTemplates.error}
+            saveProblem={!selected ? SAVE_ONE_FLAG : selected.shape === 'corner_quadrant' ? SAVE_QUADRANT : null}
             onApply={runTemplate}
+            onSave={() => setTemplateForm({ template: null, busy: false, error: null })}
+            onEdit={(template) => setTemplateForm({ template, busy: false, error: null })}
+            onDelete={(template) => setDeletingTemplate({ template, busy: false, error: null })}
             onClear={clearSelection}
           />
         )}
@@ -1011,6 +1116,9 @@ export default function SketchWorkspace({
         <OutlineBar count={tracing.points.length}
           area={traceOutline && tracing.points.length >= 3 ? outlineArea(traceOutline, pageOf(tracing.pageId).scale_px_per_ft) : null}
           onUndo={undoCorner} onFinish={finishTracing} onCancel={stopTracing} />
+      )}
+      {laying.drawing && (
+        <LayBar tool={laying.tool} count={laying.corners} onUndo={laying.undo} onFinish={laying.finish} onCancel={laying.stop} />
       )}
       {office && !loading && (
         <AddedFlagsQueue rows={waiting} canConfirm={bundleWriter} busyId={confirmingFlag} onShow={(flag, number) => pick(flag, number)}
@@ -1049,7 +1157,7 @@ export default function SketchWorkspace({
                     page={page}
                     active={calibratingHere}
                     points={calibratingHere ? calibratePoints : []}
-                    disabled={!writer || drawingStrip || drawingCurb || measuring || Boolean(tracing) || (calibrating && !calibratingHere)}
+                    disabled={!writer || drawingStrip || drawingCurb || measuring || Boolean(tracing) || Boolean(laying.tool) || (calibrating && !calibratingHere)}
                     onToggle={() => {
                       if (calibratingHere) stopCalibrating()
                       else {
@@ -1090,6 +1198,7 @@ export default function SketchWorkspace({
                   measuring={measuring}
                   arrows={arrows.filter(arrow => arrow.pageId === pageId)}
                   onArrow={(ends, at) => drawArrow(page, ends, at)}
+                  {...laying.canvas(page)}
                   tracing={tracing?.pageId === pageId}
                   traceOutline={tracing?.pageId === pageId ? traceOutline : null}
                   onTracePoint={(corner, at) => traceCorner(page, corner, at)}
@@ -1302,6 +1411,32 @@ export default function SketchWorkspace({
         />
       )}
 
+      {laying.popover && <LayPopover {...laying.popover} />}
+      {templateForm && (
+        <TemplateModal
+          template={templateForm.template}
+          patch={selected && selected.shape !== 'corner_quadrant' ? patchFrom(selected) : null}
+          flagNumber={selected?.display_order}
+          canShare={bundleWriter}
+          projectId={pir.project_id}
+          busy={templateForm.busy}
+          error={templateForm.error}
+          onSave={saveTemplate}
+          onClose={() => setTemplateForm(null)}
+        />
+      )}
+      {deletingTemplate && (
+        <ConfirmDialog
+          title={`Delete the template ${deletingTemplate.template.name}?`}
+          message={`${deletingTemplate.template.scope === 'project' ? `Nobody on ${pir.project_id} can apply it after this. ` : ''}Flags it was applied to stay as they are.`}
+          confirmLabel="Delete"
+          cancelLabel="Keep it"
+          onConfirm={deleteTemplate}
+          onCancel={() => setDeletingTemplate(null)}
+          busy={deletingTemplate.busy}
+          error={deletingTemplate.error}
+        />
+      )}
       {placing?.kind === 'add' && (
         <AddFlagPopover at={placing.at} needsConfirming={!bundleWriter} busy={placing.busy} onPick={addFlag} onClose={() => setPlacing(null)} />
       )}

@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import UserMenu from '../UserMenu'
+import { seedsFirstFlag } from '../../lib/lastFlag'
 import * as AuthContext from '../../contexts/AuthContext'
 import { ProjectRolesContext } from '../../contexts/ProjectRolesContext'
 import { TaskCountContext } from '../../contexts/TaskCountContext'
@@ -64,6 +65,8 @@ beforeEach(() => {
   vi.restoreAllMocks()
   logout = vi.fn().mockResolvedValue(undefined)
 })
+
+const SEED_ON = 'New PIR starts from my last flag: On'
 
 describe('UserMenu — the trigger', () => {
   it('shows the user\'s first name and starts closed', () => {
@@ -158,6 +161,8 @@ describe('UserMenu — keyboard', () => {
     await userEvent.keyboard('{ArrowDown}')
     expect(item('Change password')).toHaveFocus()
     await userEvent.keyboard('{ArrowDown}')
+    expect(item(SEED_ON)).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}')
     expect(item('Sign Out')).toHaveFocus()
     await userEvent.keyboard('{ArrowDown}')
     expect(item('Update signature')).toHaveFocus() // wrapped
@@ -182,7 +187,7 @@ describe('UserMenu — signature item', () => {
   it('reads "Set up signature" for a user without one, and opens the setup dialog', async () => {
     renderMenu(UNSIGNED_USER)
     await open()
-    expect(itemNames()).toEqual(['Set up signature', 'Change password', 'Sign Out'])
+    expect(itemNames()).toEqual(['Set up signature', 'Change password', SEED_ON, 'Sign Out'])
     expect(item('Set up signature')).not.toHaveAttribute('title')
     await userEvent.click(item('Set up signature'))
     expect(signatureDialog('Set Up Your Signature')).toBeInTheDocument()
@@ -191,7 +196,7 @@ describe('UserMenu — signature item', () => {
   it('reads "Update signature" for a user with one, with a tooltip saying when it was set', async () => {
     renderMenu(TEST_USER)
     await open()
-    expect(itemNames()).toEqual(['Update signature', 'Change password', 'Sign Out'])
+    expect(itemNames()).toEqual(['Update signature', 'Change password', SEED_ON, 'Sign Out'])
     expect(item('Update signature')).toHaveAttribute('title', 'Set on Oct 1, 2026')
     await userEvent.click(item('Update signature'))
     expect(signatureDialog('Update Your Signature')).toBeInTheDocument()
@@ -232,7 +237,7 @@ describe('UserMenu — Change password', () => {
   it('sits between the signature item and Sign Out for a regular user', async () => {
     renderMenu(TEST_USER, { HWS0023: ['oe'] })
     await open()
-    expect(itemNames()).toEqual(['My Tasks', 'Update signature', 'Change password', 'Sign Out'])
+    expect(itemNames()).toEqual(['My Tasks', 'Update signature', 'Change password', SEED_ON, 'Sign Out'])
   })
 
   it('is hidden for a demo user', async () => {
@@ -329,7 +334,7 @@ describe('UserMenu — My Tasks', () => {
   it('is hidden for a user who only inspects', async () => {
     renderMenu(TEST_USER, { HWS0023: ['inspector'], SE384: ['inspector'] })
     await open()
-    expect(itemNames()).toEqual(['Update signature', 'Change password', 'Sign Out'])
+    expect(itemNames()).toEqual(['Update signature', 'Change password', SEED_ON, 'Sign Out'])
   })
 
   it.each([
@@ -338,7 +343,7 @@ describe('UserMenu — My Tasks', () => {
   ])('is the first item for %s', async (_, user, roles) => {
     renderMenu(user, roles)
     await open()
-    expect(itemNames()).toEqual(['My Tasks', 'Update signature', 'Change password', 'Sign Out'])
+    expect(itemNames()).toEqual(['My Tasks', 'Update signature', 'Change password', SEED_ON, 'Sign Out'])
   })
 
   it('is the first item for an admin with no project roles', async () => {
@@ -374,7 +379,7 @@ describe('UserMenu — All IDRs (Admin)', () => {
   it('sits after the signature and password items for an admin', async () => {
     renderMenu(ADMIN)
     await open()
-    expect(itemNames()).toEqual(['My Tasks', 'Update signature', 'Change password', 'All IDRs (Admin)',
+    expect(itemNames()).toEqual(['My Tasks', 'Update signature', 'Change password', SEED_ON, 'All IDRs (Admin)',
       'All Users (Admin)', 'All Projects (Admin)', 'Import Smart PIRs (Admin)', 'Sign Out'])
   })
 
@@ -488,5 +493,22 @@ describe('UserMenu — task badges', () => {
     await open()
     await userEvent.click(tasksItem())
     expect(screen.getByTestId('url')).toHaveTextContent('/review')
+  })
+})
+
+describe('UserMenu — starting a new PIR from the last flag (Slice Bulk Measurement B)', () => {
+  beforeEach(() => window.localStorage.clear())
+  afterEach(() => window.localStorage.clear())
+
+  it('turns it off and on again for this user, and stays open', async () => {
+    renderMenu(TEST_USER)
+    await open()
+    await userEvent.click(item(SEED_ON))
+    expect(item('New PIR starts from my last flag: Off')).toBeInTheDocument()
+    expect(seedsFirstFlag(TEST_USER.uuid)).toBe(false)
+    expect(seedsFirstFlag('someone-else')).toBe(true)
+    await userEvent.click(item('New PIR starts from my last flag: Off'))
+    expect(item(SEED_ON)).toBeInTheDocument()
+    expect(seedsFirstFlag(TEST_USER.uuid)).toBe(true)
   })
 })

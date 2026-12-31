@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
-import { applyTemplate, rangeIds, selectionText } from '../flagTemplates'
+import { describe, it, expect } from 'vitest'
+import { asMenuTemplate, describePatch, patchFrom, rangeIds, selectionText } from '../flagTemplates'
 import { inheritsFrom, newFlagValues } from '../flags'
 import { BUILTIN_FLAG_TEMPLATES } from '../../data/flagTemplates'
 
@@ -81,27 +81,37 @@ describe('the built-in templates', () => {
   })
 })
 
-describe('applyTemplate', () => {
-  it('PATCHes each flag in turn with the template, reporting progress', async () => {
-    const update = vi.fn(async (id, body) => ({ id, ...body }))
-    const progress = vi.fn()
-    const { saved, failed } = await applyTemplate([flag('a', 1), flag('b', 2), flag('c', 3)], DRIVEWAY, update, progress)
-    expect(update.mock.calls).toEqual([['a', DRIVEWAY.patch], ['b', DRIVEWAY.patch], ['c', DRIVEWAY.patch]])
-    expect(progress.mock.calls).toEqual([[0, 3], [1, 3], [2, 3]])
-    expect(saved.map(f => f.id)).toEqual(['a', 'b', 'c'])
-    expect(failed).toBeNull()
+describe('saving a flag as a template (Slice Bulk Measurement B)', () => {
+  const saved = {
+    id: 'f1', display_order: 4, shape: 'rectangle', dimensions: { L: 6, W: 4.5 }, sketch_x: 10, sketch_y: 10, rotation: 90,
+    classification: 'constructed_7', surveyed_thickness: '7in_as_4in', surveyed_mark: 'cross', surveyed_is_assessable: false,
+    surveyed_non_assessable_reason: 'driveway', defect_codes: ['2'], pay_item_id: 'ci-9', reported_quantity: 40, is_assessable_override: null,
+  }
+
+  it('takes what the flag is and its size, never its place, pay item or reported quantity', () => {
+    expect(patchFrom(saved)).toEqual({
+      shape: 'rectangle', dimensions: { L: 6, W: 4.5 }, classification: 'constructed_7', surveyed_thickness: '7in_as_4in',
+      surveyed_mark: 'cross', surveyed_is_assessable: false, surveyed_non_assessable_reason: 'driveway', defect_codes: ['2'],
+    })
   })
 
-  it('stops at the first refusal, keeping what was saved and leaving the rest', async () => {
-    const update = vi.fn(async (id) => {
-      if (id === 'c') throw new Error('Internal server error')
-      return { id }
+  it('leaves out the mark of a flag added in the field, and an overridden assessability', () => {
+    const patch = patchFrom({ ...saved, surveyed_mark: 'none', is_assessable_override: true })
+    expect(Object.keys(patch)).toEqual(['shape', 'dimensions', 'classification', 'surveyed_thickness', 'defect_codes'])
+  })
+
+  it('says what a template writes', () => {
+    expect(describePatch(STANDARD.patch)).toBe('5 × 5 ft · Constructed 4" · Number only · Assessable')
+    expect(describePatch(NON_ASS.patch)).toMatch(/Not assessable: Other/)
+    expect(describePatch(patchFrom(saved))).toMatch(/^6 × 4\.5 ft · Constructed 7" · assessed as 4" · .* · Defects 2$/)
+    expect(describePatch({ surveyed_thickness: '7in' })).toBe('Constructed 7"')
+    expect(describePatch({ classification: 'tree', surveyed_is_assessable: false, surveyed_non_assessable_reason: 'tree' })).toBe('Tree')
+  })
+
+  it('is applied from the menu by its own id', () => {
+    expect(asMenuTemplate({ template_id: 't1', name: 'Mine', scope: 'user', patch: DRIVEWAY.patch, can_edit: true })).toMatchObject({
+      id: 't1', name: 'Mine', scope: 'user', can_edit: true, description: expect.stringContaining('Constructed 7"'),
     })
-    const targets = ['a', 'b', 'c', 'd', 'e'].map((id, i) => flag(id, i + 1))
-    const { saved, failed } = await applyTemplate(targets, STANDARD, update)
-    expect(update).toHaveBeenCalledTimes(3)
-    expect(saved.map(f => f.id)).toEqual(['a', 'b'])
-    expect(failed).toEqual({ flag: targets[2], message: 'Internal server error' })
   })
 })
 

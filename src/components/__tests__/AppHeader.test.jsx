@@ -49,7 +49,8 @@ describe('AppHeader', () => {
     expect(screen.queryByRole('button', { name: 'Sign Out' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /signature/i })).not.toBeInTheDocument()
     await userEvent.click(userMenu())
-    expect(screen.getAllByRole('menuitem').map(el => el.textContent)).toEqual(['Update signature', 'Change password', 'Sign Out'])
+    expect(screen.getAllByRole('menuitem').map(el => el.textContent)).toEqual(['Update signature', 'Change password',
+      'New PIR starts from my last flag: On', 'Sign Out'])
   })
 
   it('signs out from the menu', async () => {

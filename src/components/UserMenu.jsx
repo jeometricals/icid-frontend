@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ChevronDown, CircleUserRound, ClipboardCheck, FileJson, FolderKanban, KeyRound, LogOut, PenLine, ShieldCheck, Users } from 'lucide-react'
+import { ChevronDown, CircleUserRound, ClipboardCheck, FileJson, Copy, FolderKanban, KeyRound, LogOut, PenLine, ShieldCheck, Users } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
 import { useAuth } from '../contexts/AuthContext'
 import { useGuardedLeave } from '../contexts/LeaveGuardContext'
 import { useProjectRoles } from '../contexts/ProjectRolesContext'
 import { useTaskCount } from '../contexts/TaskCountContext'
+import { seedsFirstFlag, storeSeedsFirstFlag } from '../lib/lastFlag'
 import { countBadgeText, isAdmin, reviewQueuesFor } from '../lib/reviewRoles'
 import ChangePasswordModal from './ChangePasswordModal'
 import ConfirmDialog from './ConfirmDialog'
@@ -16,7 +17,9 @@ import SignatureSetupModal from './SignatureSetupModal'
  * user, opening a dropdown with My Tasks (only for someone who reviews IDRs: an OE or RE on some project, or an
  * admin; it carries the number of IDRs waiting on them, and the name gets a red dot while there are any), their
  * signature (set up or update; not for demo users, who can't submit), Change password (not for demo users; a
- * change is announced once in a green banner under the header, until dismissed), "All IDRs (Admin)", "All Users (Admin)", "All Projects (Admin)" and "Import Smart PIRs (Admin)" for an admin, and Sign Out. A demo user is asked to confirm signing out, since it deletes their test data; signing out goes through
+ * change is announced once in a green banner under the header, until dismissed), whether a new PIR's first flag starts
+ * from the last flag they saved (on or off, in this browser; not for demo users, who draw none; picking it turns it and
+ * leaves the menu open), "All IDRs (Admin)", "All Users (Admin)", "All Projects (Admin)" and "Import Smart PIRs (Admin)" for an admin, and Sign Out. A demo user is asked to confirm signing out, since it deletes their test data; signing out goes through
  * the page's leave guard, so a report form saves unsaved edits first.
  * Opens on click; closes on a pick, Escape or a click elsewhere. Arrow keys, Home and End move between items.
  * Takes no props; reads the user from AuthContext.
@@ -33,6 +36,7 @@ export default function UserMenu() {
   const [passwordChanged, setPasswordChanged] = useState(false) // the one-time banner after a change
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const [seeds, setSeeds] = useState(() => seedsFirstFlag(user?.uuid))
   const rootRef = useRef(null)
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
@@ -85,6 +89,17 @@ export default function UserMenu() {
         setPasswordOpen(true)
       },
     },
+    !user.is_demo && {
+      id: 'seed-flag',
+      label: `New PIR starts from my last flag: ${seeds ? 'On' : 'Off'}`,
+      icon: Copy,
+      title: "The first flag you draw on a PIR without flags takes the last flag you saved's shape, size and classification",
+      staysOpen: true,
+      onSelect: () => {
+        storeSeedsFirstFlag(user.uuid, !seeds)
+        setSeeds(!seeds)
+      },
+    },
     isAdmin(user) && {
       id: 'admin-idrs',
       label: 'All IDRs (Admin)',
@@ -124,7 +139,7 @@ export default function UserMenu() {
   }
 
   const select = (item) => {
-    close()
+    if (!item.staysOpen) close()
     item.onSelect()
   }
 
@@ -209,7 +224,7 @@ export default function UserMenu() {
                 onClick={() => select(item)}
                 className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-left text-gray-700 hover:bg-gray-100 focus:bg-gray-100 focus:outline-none"
               >
-                <item.icon className="h-4 w-4 text-gray-500" />
+                <item.icon className="h-4 w-4 shrink-0 text-gray-500" />
                 <span>{item.label}</span>
                 {item.badge && (
                   <span

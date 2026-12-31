@@ -51,6 +51,25 @@ export async function updateFlag(flagId, data) {
 }
 
 /**
+ * Adds several flags to a page in one go and returns them, by display order: all of them, or none when one is refused
+ * (the message names it: "Flag #7: ..."). Takes the page's id and 1 to 100 bodies, each as createFlagOnPage takes.
+ */
+export async function createFlagsOnPage(pirPageId, flags) {
+  const json = await apiFetch(`/v1/pir-pages/${pirPageId}/flags/bulk`, { method: 'POST', body: { flags } })
+  return json.data
+}
+
+/**
+ * Makes the same change to several of a PIR's flags in one go and returns them: all of them, or none when one is refused
+ * (the message names it). Takes the PIR's id, 1 to 200 flag ids and the change, as updateFlag takes it but for what is one
+ * flag's own (its number, place, reported quantity and override). A flag added in the field keeps having no mark.
+ */
+export async function updateFlags(pirId, flagIds, patch) {
+  const json = await apiFetch(`/v1/pirs/${pirId}/flags/bulk`, { method: 'PATCH', body: { flag_ids: flagIds, patch } })
+  return json.data
+}
+
+/**
  * Confirms a flag an inspector added in the field, so it bills from then on, and returns it. For an OE, an RE or an
  * admin (403 otherwise); 400 for a flag that wasn't added in the field.
  */
