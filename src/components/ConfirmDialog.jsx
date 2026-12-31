@@ -4,7 +4,8 @@ import Modal from './Modal'
  * Yes/No confirmation for a destructive action, e.g. "Delete this attachment?". The caller runs the action:
  * it sets busy while it works (buttons disabled, dialog can't be dismissed) and error if it failed (shown above the buttons).
  * Props: title, message, items (optional list of lines under the message, e.g. the changes being confirmed), note (optional second paragraph under the message), confirmLabel (default 'Yes'), cancelLabel (default 'No'), confirmClassName (default 'btn-danger';
- * pass 'btn-primary' for a non-destructive confirm), onConfirm, onCancel, busy, error.
+ * pass 'btn-primary' for a non-destructive confirm), onConfirm, onCancel, busy, busyLabel (the confirm button's while busy;
+ * default 'Working...'), busyNote (optional, under the message while busy), error.
  */
 export default function ConfirmDialog({
   title,
@@ -17,6 +18,8 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
   busy = false,
+  busyLabel = 'Working...',
+  busyNote = null,
   error = null,
 }) {
   return (
@@ -29,8 +32,8 @@ export default function ConfirmDialog({
           <button type="button" onClick={onCancel} disabled={busy} className="btn-secondary">
             {cancelLabel}
           </button>
-          <button type="button" onClick={onConfirm} disabled={busy} className={confirmClassName}>
-            {busy ? 'Working...' : confirmLabel}
+          <button type="button" onClick={onConfirm} disabled={busy} aria-busy={busy} className={confirmClassName}>
+            {busy ? busyLabel : confirmLabel}
           </button>
         </>
       }
@@ -42,6 +45,7 @@ export default function ConfirmDialog({
         </ul>
       )}
       {note && <p className="text-gray-700 mt-3">{note}</p>}
+      {busy && busyNote}
       {error && (
         <p role="alert" className="text-sm text-red-600 mt-3">{error}</p>
       )}

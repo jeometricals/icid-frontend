@@ -1163,6 +1163,13 @@ Commands: `npm run dev` (port 3000) · `npm test` · `npm run test:coverage` · 
     needs re-measuring) and, selected, is reshaped by its handles or from `BundlePanel`, each change saved at once. The
     geometry is the backend's `polygon_outline.py`, in page pixels: `polygonOutlines.json` is a copy of its
     `tests/fixtures/polygon_outlines.json`, so change both. Readers see the members' rings.
+  - **Where a bundle's label sits:** at its outline's centroid when that is inside, else the nearest roomy place inside
+    (`labelPoint`); a bundle of rectangles, which have no place on the page, by its flags' outlines taken together
+    (`membersLabelPoint`, Phase 2c), so it never sits on another bundle's flag. At least 11 px on screen.
+  - **While a bundle saves** (Phase 2c; `components/SavingIndicator.jsx`): `BundleModal` stays open with a spinner and
+    "Saving…" until the workspace has read its flags again (`onBundled` is awaited and closes it, a failed read included),
+    and says "Still saving… this is taking longer than usual" after 15 seconds; unbundling does the same with
+    "Unbundling…" (`ConfirmDialog`'s `busyLabel` and `busyNote`; every other confirmation keeps "Working...").
   - **Drift:** a bundle whose share takes a flag over 25% from the size it was first saved with says so, in the modal and the
     bundle's panel; it never blocks, and flags from before 067 have no first size.
   - **Zoom** (`useSketchZoom`, `lib/sketchView.js`): 25% to 400%, all pages together; 100% fills the column, Fit shows a whole

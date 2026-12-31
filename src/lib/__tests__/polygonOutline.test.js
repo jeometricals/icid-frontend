@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import CASES from './polygonOutlines.json'
 import {
-  apexOf, bulgeAt, drawnOutline, flagsOutside, labelPoint, outlineArea, outlineOf, outlineProblem, outlineSummary, sideFeet,
+  apexOf, bulgeAt, drawnOutline, flagsOutside, labelPoint, membersLabelPoint, outlineArea, outlineOf, outlineProblem, outlineSummary, sideFeet,
   withBulge, withSideTurned, withVertex,
 } from '../polygonOutline'
 
@@ -57,6 +57,40 @@ describe('where its label sits', () => {
     expect(arms).toBe(true)
     // at least half as far from the sides as the middle of an arm (37.5 px)
     expect(Math.min(...[x - 207, y - 772, 997 - y].map(Math.abs))).toBeGreaterThan(18)
+  })
+})
+
+describe("where the label of a bundle of rectangles sits (Phase 2c): by its flags' outlines together", () => {
+  // Flags of 50 px (5 ft at 10 px/ft) by their top-left corners, in 50 px places
+  const at = (...places) => places.map(([x, y]) => [
+    { x: x * 50, y: y * 50 }, { x: x * 50 + 50, y: y * 50 }, { x: x * 50 + 50, y: y * 50 + 50 }, { x: x * 50, y: y * 50 + 50 }])
+  const spotOf = (outlines) => { const { x, y } = membersLabelPoint(outlines, 10); return [x, y] }
+
+  it('is the middle of a row or a block, on the edge two flags share or not', () => {
+    expect(spotOf(at([0, 0], [1, 0]))).toEqual([50, 25])
+    expect(spotOf(at([0, 0], [1, 0], [2, 0]))).toEqual([75, 25])
+    expect(spotOf(at([0, 0], [1, 0], [0, 1], [1, 1]))).toEqual([50, 50])
+  })
+
+  it('stays there when the flags are a hair apart', () => {
+    const [a, b] = at([0, 0], [1, 0])
+    const [x] = spotOf([a, b.map(point => ({ ...point, x: point.x + 0.8 }))])
+    expect(x).toBeCloseTo(50.4, 6)
+  })
+
+  it('is a roomy place in one of the flags of a C, not in the gap another bundle fills', () => {
+    const c = at([0, 0], [1, 0], [2, 0], [0, 1], [0, 2], [1, 2], [2, 2])
+    const [x, y] = spotOf(c)
+    expect(c.some(([from, , to]) => x > from.x && x < to.x && y > from.y && y < to.y)).toBe(true)
+    // clear of the C's own edge: at least 0.6 of half a flag's width
+    const gap = x > 50 && y > 50 && y < 100
+    expect(gap).toBe(false)
+    expect(Math.min(x, y, 150 - y)).toBeGreaterThan(14)
+  })
+
+  it('without a scale, or with flags of no area, is still a place on the page', () => {
+    expect(membersLabelPoint(at([0, 0], [1, 0]), null)).toEqual({ x: 50, y: 25 })
+    expect(membersLabelPoint([[{ x: 0, y: 0 }, { x: 10, y: 0 }]], 10)).toEqual({ x: 5, y: 0 })
   })
 })
 

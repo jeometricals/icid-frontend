@@ -365,13 +365,15 @@ export default function SketchWorkspace({
     setSelectedSegment(null)
     setSelectedFeature(id)
   }
-  // The PIR's flags again, quietly: a bundle formed, changed or broken up changes their measurement and quantities
-  const refreshFlags = async () => {
+  // The PIR's flags again, quietly: a bundle formed, changed or broken up changes their measurement and quantities. What
+  // waited on them (done) follows in the same render, whether or not they could be read
+  const refreshFlags = async (done) => {
     try {
       setFlags(await listFlags(pir.id))
     } catch (err) {
       setActionError(`Couldn't read the flags again: ${err.message}`)
     }
+    done?.()
   }
 
   // Scrolling: to a page's top, under the sticky toolbar; the URL waits until it is there, and the page it was sent to
@@ -1166,7 +1168,10 @@ export default function SketchWorkspace({
               office={office}
               scale={pageOf(flags.find(flag => flag.measurement_id === selectedBundle)?.pir_page_id)?.scale_px_per_ft ?? null}
               onChanged={(saved) => { outlineEdits.current += 1; setMeasurements(current => ({ ...current, [saved.measurement_id]: saved })); refreshFlags() }}
-              onUnbundled={() => { setSelectedBundle(null); refreshFlags(); setToast('Bundle broken up: each flag measured on its own again.') }}
+              onUnbundled={() => refreshFlags(() => {
+                setSelectedBundle(null)
+                setToast('Bundle broken up: each flag measured on its own again.')
+              })}
             />
           ) : pickedDwu ? (
             <DwuPanel
@@ -1274,14 +1279,13 @@ export default function SketchWorkspace({
           drawn={drawnFor}
           onDraw={startTracing}
           onClose={() => setBundling(false)}
-          onBundled={async (formed) => {
+          onBundled={(formed) => refreshFlags(() => {
             setBundling(false)
             setArrows([])
             setTraced(null)
-            await refreshFlags()
             openBundle(formed.measurement_id)
             setToast(`Bundle formed: ${formed.members.length} flags.`)
-          }}
+          })}
         />
       )}
 
